@@ -3381,7 +3381,7 @@ class ManualQuoteTests(TestCase):
 
 
 class QuickQuoteTests(TestCase):
-    """A quick quote needs only description, qty and a GST-inclusive line total."""
+    """A quick quote needs only description, qty and a GST-inclusive price each."""
 
     def setUp(self):
         self.staff = User.objects.create_user('staffer', 'staff@example.com', 'pw', is_staff=True)
@@ -3403,33 +3403,36 @@ class QuickQuoteTests(TestCase):
         data.update(extra)
         return self.client.post(reverse('staff_quote_new'), data)
 
-    def test_gst_is_backed_out_of_the_typed_totals(self):
+    def test_price_each_is_multiplied_by_the_quantity(self):
         response = self.post([
-            {'description': 'Banner', 'quantity': '1', 'total_inc_gst': '1150.00'},
-            {'description': 'Stickers', 'quantity': '3', 'total_inc_gst': '1000.00'},
+            {'description': 'Banner', 'quantity': '1', 'price_each_inc_gst': '1150.00'},
+            {'description': 'Stickers', 'quantity': '3', 'price_each_inc_gst': '100.00'},
         ])
         quote = Quote.objects.get()
         self.assertRedirects(response, reverse('staff_quote_detail', args=[quote.pk]))
-        # The quote total is exactly what was typed, with no rounding drift.
-        self.assertEqual(quote.total, Decimal('2150.00'))
-        self.assertEqual(quote.subtotal, Decimal('1869.57'))  # 1000.00 + 869.57
-        self.assertEqual(quote.gst_amount, Decimal('280.43'))
         stickers = quote.items.get(description='Stickers')
         self.assertEqual(stickers.quantity, 3)
-        self.assertEqual(stickers.line_total, Decimal('869.57'))  # whole line, not each
+        self.assertEqual(stickers.total_inc_gst, Decimal('300.00'))  # 3 × 100.00
+        self.assertEqual(stickers.unit_price, Decimal('86.96'))  # GST backed out of each
+        self.assertEqual(stickers.line_total, Decimal('260.88'))  # 3 × 86.96
+        self.assertEqual(stickers.unit_price_inc_gst, Decimal('100.00'))
+        # The quote total is exactly price × qty summed, with no rounding drift.
+        self.assertEqual(quote.total, Decimal('1450.00'))
+        self.assertEqual(quote.subtotal, Decimal('1260.88'))  # 1000.00 + 260.88
+        self.assertEqual(quote.gst_amount, Decimal('189.12'))
 
     def test_description_qty_and_total_are_required(self):
-        response = self.post([{'description': '', 'quantity': '', 'total_inc_gst': ''}])
+        response = self.post([{'description': '', 'quantity': '', 'price_each_inc_gst': ''}])
         self.assertEqual(response.status_code, 200)
         self.assertFalse(Quote.objects.exists())
-        self.assertContains(response, 'Enter the total for this line.')
+        self.assertContains(response, 'Enter the price each for this line.')
         self.assertContains(response, 'Enter a quantity of 1 or more.')
         self.assertContains(response, 'This field is required.')  # description
         self.assertContains(response, 'data-mode="quick"')  # stays in quick mode
 
     def test_quick_lines_ignore_hidden_detailed_fields(self):
         self.post([{
-            'description': 'Banner', 'quantity': '1', 'total_inc_gst': '115.00',
+            'description': 'Banner', 'quantity': '1', 'price_each_inc_gst': '115.00',
             'width_m': '2', 'height_m': '1', 'rate_per_m2': '100',
         }])
         item = Quote.objects.get().items.get()
@@ -3440,7 +3443,7 @@ class QuickQuoteTests(TestCase):
         from main.pdf import render_quote_html
 
         self.post([{
-            'description': 'Banner', 'size': '3m × 1m', 'quantity': '2', 'total_inc_gst': '230.00',
+            'description': 'Banner', 'size': '3m × 1m', 'quantity': '2', 'price_each_inc_gst': '115.00',
         }])
         quote = Quote.objects.get()
         self.assertEqual(quote.items.get().size, '3m × 1m')
@@ -3448,33 +3451,77 @@ class QuickQuoteTests(TestCase):
 
     def test_detailed_mode_ignores_a_stray_total(self):
         self.post([{
-            'description': 'Banner', 'quantity': '1', 'total_inc_gst': '999',
+            'description': 'Banner', 'quantity': '1', 'price_each_inc_gst': '999',
             'width_m': '2', 'height_m': '1', 'rate_per_m2': '100',
         }], mode='detailed')
         item = Quote.objects.get().items.get()
+        self.assertIsNone(item.price_each_inc_gst)
         self.assertIsNone(item.total_inc_gst)
         self.assertEqual(item.line_total, Decimal('200.00'))
 
     def test_the_pdf_heads_the_column_qty(self):
         from main.pdf import render_quote_html
 
-        self.post([{'description': 'Banner', 'quantity': '2', 'total_inc_gst': '230.00'}])
+        self.post([{'description': 'Banner', 'quantity': '2', 'price_each_inc_gst': '115.00'}])
         html = render_quote_html(Quote.objects.get())
         self.assertIn('>Qty</th>', html)
         self.assertNotIn('Qty / Area', html)
+        self.assertIn('>Unit price</th>', html)
+        self.assertIn('$100.00', html)  # unit price, GST-exclusive like the lines
+        self.assertIn('$200.00', html)
         self.assertIn('$230.00', html)
 
-    def test_staff_can_edit_a_quick_line_by_its_total(self):
-        self.post([{'description': 'Banner', 'quantity': '1', 'total_inc_gst': '115.00'}])
+    def test_the_reportlab_pdf_shows_qty_unit_price_and_total(self):
+        import io
+
+        from pypdf import PdfReader
+
+        from main.pdf import logo_path, quote_document_context
+        from main.pdf_reportlab import render
+
+        self.post([{'description': 'Banner', 'quantity': '3', 'price_each_inc_gst': '115.00'}])
+        pdf = render(quote_document_context(Quote.objects.get()), logo_path())
+        text = PdfReader(io.BytesIO(pdf)).pages[0].extract_text()
+        for heading in ('QTY', 'UNIT PRICE', 'TOTAL'):
+            self.assertIn(heading, text)
+        self.assertIn('$100.00', text)  # unit price
+        self.assertIn('$300.00', text)  # 3 × 100.00
+        self.assertIn('$345.00', text)  # total incl. GST
+
+    def test_detailed_quotes_keep_unit_prices_off_the_pdf(self):
+        from main.pdf import render_quote_html
+
+        self.post([{
+            'description': 'Banner', 'quantity': '1', 'width_m': '2', 'height_m': '1', 'rate_per_m2': '100',
+        }], mode='detailed')
+        self.assertNotIn('Unit price', render_quote_html(Quote.objects.get()))
+
+    def test_staff_can_edit_a_quick_line_by_its_price_each(self):
+        self.post([{'description': 'Banner', 'quantity': '1', 'price_each_inc_gst': '115.00'}])
         quote = Quote.objects.get()
         item = quote.items.get()
         page = self.client.get(reverse('staff_quote_detail', args=[quote.pk]))
-        self.assertContains(page, 'Total incl. GST')
+        self.assertContains(page, 'Each incl. GST')
+        item.quantity = 4
+        item.price_each_inc_gst = Decimal('57.50')
+        item.save()
+        quote.recalculate()
+        self.assertEqual(item.total_inc_gst, Decimal('230.00'))
+        self.assertEqual(quote.total, Decimal('230.00'))
+        self.assertEqual(quote.subtotal, Decimal('200.00'))
+
+    def test_older_quick_lines_are_still_priced_by_their_total(self):
+        self.post([{'description': 'Banner', 'quantity': '1', 'price_each_inc_gst': '115.00'}])
+        quote = Quote.objects.get()
+        item = quote.items.get()
+        item.price_each_inc_gst = None
+        item.quantity = 3
         item.total_inc_gst = Decimal('230.00')
         item.save()
         quote.recalculate()
         self.assertEqual(quote.total, Decimal('230.00'))
-        self.assertEqual(quote.subtotal, Decimal('200.00'))
+        page = self.client.get(reverse('staff_quote_detail', args=[quote.pk]))
+        self.assertContains(page, 'Total incl. GST')
 
 
 @override_settings(STAFF_NOTIFY_EMAILS=['office@example.com'])
@@ -3498,7 +3545,7 @@ class ApprovalWorkflowTests(TestCase):
                 'lines-TOTAL_FORMS': '1', 'lines-INITIAL_FORMS': '0',
                 'lines-MIN_NUM_FORMS': '1', 'lines-MAX_NUM_FORMS': '1000',
                 'lines-0-description': 'Banner', 'lines-0-quantity': '1',
-                'lines-0-total_inc_gst': '115.00',
+                'lines-0-price_each_inc_gst': '115.00',
             }, follow=True)
         return Quote.objects.latest('pk'), response
 
@@ -3690,7 +3737,7 @@ class ApprovalWorkflowTests(TestCase):
             'form-MIN_NUM_FORMS': '0', 'form-MAX_NUM_FORMS': '1000',
             'form-0-id': item.pk, 'form-0-description': item.description, 'form-0-size': '',
             'form-0-quantity': '1', 'form-0-unit_price': str(item.unit_price),
-            'form-0-total_inc_gst': '115.00',
+            'form-0-total_inc_gst': '115.00', 'form-0-price_each_inc_gst': '115.00',
             'urgent_fee': '0', 'discount': '0', 'total_override': '',
             'valid_until': quote.valid_until.isoformat(),  # as the page posts it back
             'staff_notes': '', 'project_title': '', 'normal_rate': '',

@@ -477,6 +477,7 @@ def reorder_quote(request, pk):
             quantity=item.quantity,
             unit_price=item.unit_price,
             total_inc_gst=item.total_inc_gst,
+            price_each_inc_gst=item.price_each_inc_gst,
             display_order=draft.items.count(),
         )
     draft.recalculate()

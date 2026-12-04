@@ -124,6 +124,10 @@ def render(context, logo=None) -> bytes:
     cell_br = style('cell_br', fontName=bold, fontSize=10, leading=14, alignment=TA_RIGHT)
     sub = style('sub', fontSize=8, leading=11, textColor=FAINT)
     sub_r = style('sub_r', fontSize=8, leading=11, textColor=FAINT, alignment=TA_RIGHT)
+    cell_c = style('cell_c', fontSize=10, leading=14, alignment=TA_CENTER)
+    sub_c = style('sub_c', fontSize=8, leading=11, textColor=FAINT, alignment=TA_CENTER)
+    th_c = style('th_c', fontName=bold, fontSize=7.5, leading=10, textColor=MUTED, alignment=TA_CENTER)
+    th_r = style('th_r', fontName=bold, fontSize=7.5, leading=10, textColor=MUTED, alignment=TA_RIGHT)
     brief = style('brief', fontSize=8, leading=11, textColor=BRIEF)
     centred = style('centred', alignment=TA_CENTER)
 
@@ -192,11 +196,16 @@ def render(context, logo=None) -> bytes:
     story += [meta, Spacer(1, 26)]
 
     # -- line items ---------------------------------------------------------
-    # No rate column: customers see sizes and totals, never the per-m² or unit rate.
-    col_widths = [width * f for f in (0.46, 0.22, 0.14, 0.18)]
+    # No rate column on detailed quotes: customers see sizes and totals, never
+    # the per-m² or unit rate. Quick quotes are priced per unit, so they show it.
+    show_unit = context.get('show_unit_price', False)
+    fractions = (0.36, 0.18, 0.12, 0.16, 0.18) if show_unit else (0.46, 0.22, 0.14, 0.18)
+    col_widths = [width * f for f in fractions]
     quantity_heading = 'AREA' if all_sized else ('QTY / AREA' if context['any_sized'] else 'QTY')
-    headings = ['DESCRIPTION', 'SIZE', quantity_heading, 'TOTAL']
-    rows = [[Paragraph(h, th) for h in headings]]
+    headings = ['DESCRIPTION', 'SIZE', quantity_heading] + (['UNIT PRICE'] if show_unit else []) + ['TOTAL']
+    # Qty and Unit price centred, Total right-aligned, text columns left.
+    heading_styles = [th, th] + [th_c] * (len(headings) - 3) + [th_r]
+    rows = [[Paragraph(h, s) for h, s in zip(headings, heading_styles)]]
     for item in items:
         description = [Paragraph(_text(item.description), cell_b)]
         if item.pricing_rule_id and item.pricing_rule.notes:
@@ -214,19 +223,18 @@ def render(context, logo=None) -> bytes:
             ))
             description[-1].hAlign = 'LEFT'
         if item.area_label:
-            area = [Paragraph(f'{item.area_label} m²', cell_r)]
+            area = [Paragraph(f'{item.area_label} m²', cell_c)]
             if item.quantity != 1:
-                area.append(Paragraph(f'× {item.quantity}', sub_r))
+                area.append(Paragraph(f'× {item.quantity}', sub_c))
         else:
-            area = [Paragraph(str(item.quantity), cell_r)]
-        rows.append([
-            description,
-            Paragraph(_text(item.size or '—'), cell),
-            area,
-            Paragraph(_money(item.line_total), cell_br),
-        ])
+            area = [Paragraph(str(item.quantity), cell_c)]
+        row = [description, Paragraph(_text(item.size or '—'), cell), area]
+        if show_unit:
+            row.append(Paragraph(_money(item.unit_price), cell_c))
+        row.append(Paragraph(_money(item.line_total), cell_br))
+        rows.append(row)
     if not items:
-        rows.append([Paragraph('No line items.', style('none', textColor=MUTED)), '', '', ''])
+        rows.append([Paragraph('No line items.', style('none', textColor=MUTED))] + [''] * (len(headings) - 1))
 
     table_style = [
         ('VALIGN', (0, 0), (-1, -1), 'TOP'),

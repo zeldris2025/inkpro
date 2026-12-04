@@ -204,7 +204,7 @@ class StaffQuoteItemForm(forms.ModelForm):
         model = QuoteItem
         fields = [
             'description', 'customer_brief', 'size', 'width_m', 'height_m',
-            'rate_per_m2', 'quantity', 'unit_price', 'total_inc_gst',
+            'rate_per_m2', 'quantity', 'unit_price', 'total_inc_gst', 'price_each_inc_gst',
         ]
         widgets = {
             'description': forms.TextInput(attrs={'class': LIGHT_INPUT}),
@@ -219,6 +219,7 @@ class StaffQuoteItemForm(forms.ModelForm):
             'quantity': forms.NumberInput(attrs={'min': 0, 'class': LIGHT_INPUT}),
             'unit_price': forms.NumberInput(attrs={'step': '0.01', 'class': LIGHT_INPUT}),
             'total_inc_gst': forms.NumberInput(attrs={'step': '0.01', 'min': '0', 'class': LIGHT_INPUT}),
+            'price_each_inc_gst': forms.NumberInput(attrs={'step': '0.01', 'min': '0', 'class': LIGHT_INPUT}),
         }
 
 
@@ -340,8 +341,8 @@ class StaffManualLineForm(forms.ModelForm):
 
     Detailed lines are sized at a rate per m², or carry a unit price. A quick
     quote (``quick=True``) needs only a description, a quantity and the
-    GST-inclusive total for the whole line, with an optional size label; GST
-    is backed out of that total.
+    GST-inclusive price each, with an optional size label; the line total is
+    price each × quantity and GST is backed out of it.
     """
 
     #: Fields only a detailed line uses; a quick line clears them.
@@ -351,7 +352,7 @@ class StaffManualLineForm(forms.ModelForm):
         model = QuoteItem
         fields = [
             'category', 'description', 'customer_brief', 'width_m', 'height_m', 'size',
-            'rate_per_m2', 'quantity', 'unit_price', 'total_inc_gst',
+            'rate_per_m2', 'quantity', 'unit_price', 'price_each_inc_gst',
         ]
         labels = {
             'customer_brief': 'Note',
@@ -361,7 +362,7 @@ class StaffManualLineForm(forms.ModelForm):
             'rate_per_m2': 'Rate / m²',
             'quantity': 'Qty',
             'unit_price': 'Unit price',
-            'total_inc_gst': 'Total (incl. GST)',
+            'price_each_inc_gst': 'Price each (incl. GST)',
         }
         widgets = {
             'description': forms.TextInput(attrs={'placeholder': 'e.g. Shop Signage — Apolima Store'}),
@@ -374,8 +375,8 @@ class StaffManualLineForm(forms.ModelForm):
             'unit_price': forms.NumberInput(
                 attrs={'step': '0.01', 'min': '0', 'data-calc': 'unit', 'placeholder': 'If not sized'}
             ),
-            'total_inc_gst': forms.NumberInput(
-                attrs={'step': '0.01', 'min': '0', 'data-calc': 'total', 'placeholder': 'e.g. 1150.00'}
+            'price_each_inc_gst': forms.NumberInput(
+                attrs={'step': '0.01', 'min': '0', 'data-calc': 'each', 'placeholder': 'e.g. 115.00'}
             ),
         }
 
@@ -386,14 +387,14 @@ class StaffManualLineForm(forms.ModelForm):
         self.fields['category'].required = False
         self.fields['category'].empty_label = 'Custom work'
         self.fields['unit_price'].required = False
-        self.fields['total_inc_gst'].required = False
+        self.fields['price_each_inc_gst'].required = False
         style(self.fields, LIGHT_INPUT)
 
     def clean(self):
         cleaned = super().clean()
         if self.quick:
             return self._clean_quick(cleaned)
-        cleaned['total_inc_gst'] = None
+        cleaned['price_each_inc_gst'] = None
         width, height = cleaned.get('width_m'), cleaned.get('height_m')
         rate, unit = cleaned.get('rate_per_m2'), cleaned.get('unit_price')
         if bool(width) != bool(height):
@@ -409,11 +410,11 @@ class StaffManualLineForm(forms.ModelForm):
             cleaned[name] = None
         if not cleaned.get('quantity'):
             self.add_error('quantity', 'Enter a quantity of 1 or more.')
-        total = cleaned.get('total_inc_gst')
-        if total is None:
-            self.add_error('total_inc_gst', 'Enter the total for this line.')
-        elif total <= 0:
-            self.add_error('total_inc_gst', 'The total must be more than zero.')
+        each = cleaned.get('price_each_inc_gst')
+        if each is None:
+            self.add_error('price_each_inc_gst', 'Enter the price each for this line.')
+        elif each <= 0:
+            self.add_error('price_each_inc_gst', 'The price must be more than zero.')
         return cleaned
 
 

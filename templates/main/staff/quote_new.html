@@ -8,7 +8,7 @@
 <style>
   #manual-quote[data-mode="quick"] [data-only="detailed"],
   #manual-quote[data-mode="detailed"] [data-only="quick"] { display: none; }
-  /* A quick line fits Size, Qty and Total beside a narrower description. */
+  /* A quick line fits Size, Qty and Price each beside a narrower description. */
   @media (min-width: 640px) {
     #manual-quote[data-mode="quick"] [data-field="description"] { grid-column: span 3 / span 3; }
   }
@@ -41,7 +41,7 @@
         <div>
           <h2 class="font-display text-lg">Line items</h2>
           <p class="text-xs text-zinc-500" data-only="detailed">Sized work: give width × height and a rate per m². Anything else: a unit price. The note prints under the description.</p>
-          <p class="text-xs text-zinc-500" data-only="quick">Just a description, size, quantity and the total for each line, GST included — GST is worked out from it. Size and note are optional.</p>
+          <p class="text-xs text-zinc-500" data-only="quick">Just a description, size, quantity and the price each, GST included — the line total is price × quantity and GST is worked out from it. Size and note are optional.</p>
         </div>
         <div class="flex rounded-full border border-zinc-300 p-1" role="group" aria-label="Quote type">
           <button type="button" data-set-mode="detailed" class="rounded-full px-4 py-1.5 text-xs font-bold uppercase tracking-widest transition">Detailed</button>
@@ -152,13 +152,17 @@
   }
 
   function recalcQuick() {
-    // Typed totals include GST; back it out per line, as the server does.
+    // Price each includes GST; the line is price × qty. GST is backed out of
+    // the price each, as the server does (QuoteItem.save).
     let inclusive = 0, subtotal = 0;
     lines.querySelectorAll('[data-line]').forEach((row) => {
-      const typed = round2(num(row, 'total'));
-      inclusive += typed;
-      subtotal += round2(typed / (1 + gstRate));
-      row.querySelector('[data-line-total]').textContent = money(typed);
+      const each = round2(num(row, 'each'));
+      const qty = num(row, 'qty');
+      const line = round2(each * qty);
+      inclusive += line;
+      subtotal += round2(round2(each / (1 + gstRate)) * qty);
+      row.querySelector('[data-line-each]').textContent = qty + ' × ' + money(each) + ' incl. GST =';
+      row.querySelector('[data-line-total]').textContent = money(line);
     });
     const adjust = (parseFloat(field('urgent_fee').value) || 0) - (parseFloat(field('discount').value) || 0);
     const others = Math.max(round2(adjust), 0);

@@ -67,6 +67,9 @@ def quote_document_context(quote):
         # also carry quantities and unit prices.
         'all_sized': bool(items) and all(item.area_m2 > 0 for item in items),
         'any_sized': any(item.area_m2 > 0 for item in items),
+        # Quick quotes are priced per unit, so they show Qty · Unit price · Total.
+        # Detailed quotes keep their rates off the customer's copy.
+        'show_unit_price': any(item.price_each_inc_gst is not None for item in items),
         'special': quote.special_rate_summary(),
         'gst_pct': plain_number(Decimal(str(settings.GST_RATE)) * 100),
         'valid_days': _valid_days(quote),

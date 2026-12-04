@@ -714,6 +714,15 @@ class QuoteItem(models.Model):
         help_text='Quick-quote price for the whole line, GST included. When set, the line '
         'is priced from it and GST is backed out automatically.',
     )
+    price_each_inc_gst = models.DecimalField(
+        'price each incl. GST',
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text='Quick-quote price for one unit, GST included. When set, the line total '
+        'is this price × the quantity.',
+    )
     artwork = models.FileField(upload_to='artwork/%Y/%m/', blank=True, null=True)
     customer_brief = models.TextField(
         blank=True, help_text='What the customer wants, in their own words.'
@@ -737,6 +746,8 @@ class QuoteItem(models.Model):
 
     @property
     def unit_price_inc_gst(self):
+        if self.price_each_inc_gst is not None:
+            return pricing.money(self.price_each_inc_gst)
         qty = Decimal(self.quantity or 1)
         return pricing.money(self.amount_inc_gst / qty)
 
@@ -747,7 +758,15 @@ class QuoteItem(models.Model):
         return self.pricing_rule.unit_price(self.width_m, self.height_m)
 
     def save(self, *args, **kwargs):
-        if self.total_inc_gst is not None:
+        if self.price_each_inc_gst is not None:
+            # Price each × quantity. The GST-exclusive unit price is rounded
+            # once, so unit × qty on the quote adds up to the line exactly;
+            # Quote.recalculate() makes the GST up to the inclusive total.
+            each = pricing.money(self.price_each_inc_gst)
+            self.total_inc_gst = pricing.money(each * (self.quantity or 0))
+            self.unit_price = pricing.strip_gst(each)
+            self.line_total = pricing.line_total(self.unit_price, self.quantity)
+        elif self.total_inc_gst is not None:
             # The typed figure covers the whole line, whatever the quantity.
             self.line_total = pricing.strip_gst(self.total_inc_gst)
             qty = Decimal(self.quantity or 1)
