@@ -3770,3 +3770,47 @@ class ApprovalWorkflowTests(TestCase):
         self.assertTrue(is_manager(root))
         self.assertTrue(is_manager(self.manager))
         self.assertFalse(is_manager(self.staff))
+
+
+class MigrateOnBootTests(TestCase):
+    """The app migrates itself on App Service, however gunicorn was started."""
+
+    def test_runs_on_app_service_and_when_asked(self):
+        from main.boot import auto_migrate_enabled
+
+        self.assertTrue(auto_migrate_enabled({'WEBSITE_SITE_NAME': 'inkpro'}))
+        self.assertTrue(auto_migrate_enabled({'AUTO_MIGRATE': 'true'}))
+        self.assertFalse(auto_migrate_enabled({}))  # a developer's machine
+        self.assertFalse(auto_migrate_enabled({'WEBSITE_SITE_NAME': 'inkpro', 'AUTO_MIGRATE': '0'}))
+
+    def test_does_nothing_off_app_service(self):
+        from main.boot import migrate_on_boot
+
+        with mock.patch('django.core.management.call_command') as call:
+            migrate_on_boot({})
+        call.assert_not_called()
+
+    def test_migrates_only_when_something_is_pending(self):
+        from main import boot
+
+        env = {'WEBSITE_SITE_NAME': 'inkpro'}
+        with mock.patch.object(boot, 'pending_migrations', return_value=[]), \
+                mock.patch('django.core.management.call_command') as call:
+            boot.migrate_on_boot(env)
+        call.assert_not_called()
+        with mock.patch.object(boot, 'pending_migrations', return_value=['0015']), \
+                mock.patch('django.core.management.call_command') as call:
+            boot.migrate_on_boot(env)
+        call.assert_called_once_with('migrate', interactive=False, verbosity=1)
+
+    def test_a_failed_migration_does_not_stop_the_site(self):
+        from main import boot
+
+        with mock.patch.object(boot, 'pending_migrations', return_value=['0015']), \
+                mock.patch('django.core.management.call_command', side_effect=RuntimeError('boom')), \
+                self.assertLogs('main.boot', level='ERROR'):
+            boot.migrate_on_boot({'WEBSITE_SITE_NAME': 'inkpro'})  # does not raise
+
+    def test_the_wsgi_module_migrates_on_load(self):
+        source = (pathlib.Path(__file__).resolve().parent.parent / 'inkpro' / 'wsgi.py').read_text()
+        self.assertIn('migrate_on_boot()', source)

@@ -14,3 +14,9 @@ from django.core.wsgi import get_wsgi_application
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'inkpro.settings')
 
 application = get_wsgi_application()
+
+# Apply new migrations even when App Service starts gunicorn directly instead
+# of through startup.sh. See main/boot.py.
+from main.boot import migrate_on_boot  # noqa: E402
+
+migrate_on_boot()
