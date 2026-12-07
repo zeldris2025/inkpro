@@ -38,6 +38,10 @@ env = environ.Env(
     DEFAULT_FROM_EMAIL=(str, 'InkPro <inkpro@ahliki.com>'),
     STAFF_NOTIFY_EMAILS=(list, ['inkpro@ahliki.com']),
     SLACK_WEBHOOK_URL=(str, ''),
+    WEEKLY_REPORT_FROM_EMAIL=(str, 'InkPro Agent <agent@ahliki.com>'),
+    WEEKLY_REPORT_WEEKDAY=(int, 0),
+    WEEKLY_REPORT_HOUR=(int, 7),
+    WEEKLY_REPORT_SCHEDULER=(str, ''),
     SITE_URL=(str, 'http://localhost:8000'),
     GST_RATE=(str, '0.15'),
     QUOTE_VALID_DAYS=(int, 30),
@@ -208,6 +212,19 @@ MS_GRAPH_CLIENT_SECRET = env('MS_GRAPH_CLIENT_SECRET')
 MS_GRAPH_SENDER = env('MS_GRAPH_SENDER')
 MS_GRAPH_SAVE_TO_SENT_ITEMS = env('MS_GRAPH_SAVE_TO_SENT_ITEMS')
 MS_GRAPH_TIMEOUT = env('MS_GRAPH_TIMEOUT')
+
+# --- Weekly report -----------------------------------------------------------
+# The Monday-morning summary emailed to the recipients listed in the admin
+# (Main > Report recipients), with the report attached as a PDF and a PNG.
+# It is sent from its own mailbox; under Graph, the app registration must be
+# allowed to send as that mailbox too. See main/weekly_report.py.
+WEEKLY_REPORT_FROM_EMAIL = env('WEEKLY_REPORT_FROM_EMAIL')
+#: When it goes out, local time: weekday 0 is Monday.
+WEEKLY_REPORT_WEEKDAY = env('WEEKLY_REPORT_WEEKDAY')
+WEEKLY_REPORT_HOUR = env('WEEKLY_REPORT_HOUR')
+#: Run the in-app scheduler (main/scheduler.py): on by default on App Service,
+#: where there is no Celery beat. "true"/"false" overrides that.
+WEEKLY_REPORT_SCHEDULER = env('WEEKLY_REPORT_SCHEDULER')
 
 # --- Celery ----------------------------------------------------------------
 # With no broker configured, ``main.tasks`` runs work inline so that a fresh

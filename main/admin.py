@@ -1,6 +1,6 @@
 """Django admin — the owner's control surface for pricing, roles and email copy."""
 
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.urls import reverse
 from django.utils.html import format_html
 
@@ -12,8 +12,10 @@ from .models import (
     PricingRule,
     Quote,
     QuoteItem,
+    ReportRecipient,
     ServiceCategory,
     UrgentFee,
+    WeeklyReport,
 )
 
 
@@ -175,3 +177,43 @@ class InvoiceAdmin(admin.ModelAdmin):
 class EmailTemplateAdmin(admin.ModelAdmin):
     list_display = ('get_key_display', 'subject', 'is_active')
     list_filter = ('is_active',)
+
+
+@admin.register(ReportRecipient)
+class ReportRecipientAdmin(admin.ModelAdmin):
+    """Who gets the weekly report, every Monday morning."""
+
+    list_display = ('email', 'name', 'is_active', 'created_at')
+    list_editable = ('is_active',)
+    search_fields = ('email', 'name')
+    actions = ['send_report_now']
+
+    @admin.action(description='Send last week’s report to the selected now')
+    def send_report_now(self, request, queryset):
+        from .weekly_report import due_week, send_report
+
+        recipients = list(queryset.values_list('email', flat=True))
+        week = due_week()
+        try:
+            send_report(week, recipients)
+        except Exception as exc:
+            self.message_user(request, f'The report could not be sent: {exc}', messages.ERROR)
+            return
+        self.message_user(
+            request, f'Report for the week of {week:%d %b %Y} sent to {", ".join(recipients)}.'
+        )
+
+
+@admin.register(WeeklyReport)
+class WeeklyReportAdmin(admin.ModelAdmin):
+    """A log of the reports sent, one row per week."""
+
+    list_display = ('__str__', 'sent_at', 'attempts', 'short_error')
+    readonly_fields = ('week_start', 'attempts', 'claimed_at', 'sent_at', 'recipients', 'error')
+
+    def has_add_permission(self, request):
+        return False
+
+    @admin.display(description='Error')
+    def short_error(self, obj):
+        return (obj.error[:80] + '…') if len(obj.error) > 80 else (obj.error or '—')

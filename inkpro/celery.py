@@ -4,7 +4,7 @@ Only used when ``CELERY_BROKER_URL`` is set; otherwise ``main.tasks`` runs work
 inline. Start a worker with::
 
     celery -A inkpro worker -l info
-    celery -A inkpro beat -l info      # for the payment reminder schedule
+    celery -A inkpro beat -l info      # payment reminders and the weekly report
 """
 
 import os
@@ -23,5 +23,10 @@ app.conf.beat_schedule = {
         'task': 'main.send_payment_reminders_task',
         # Weekday mornings, so reminders land during business hours.
         'schedule': crontab(hour=9, minute=0, day_of_week='mon-fri'),
+    },
+    'send-weekly-report': {
+        'task': 'main.send_weekly_report_task',
+        # Hourly; the task itself knows when the report is due and sends it once.
+        'schedule': crontab(minute=5),
     },
 }

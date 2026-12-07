@@ -63,6 +63,11 @@ DEFAULT_COPY = {
         'intro': 'Here’s today’s summary of unpaid invoices more than 30 days old.',
         'outro': '',
     },
+    EmailTemplate.WEEKLY_REPORT: {
+        'subject': 'InkPro weekly report: {period}',
+        'intro': 'Here’s how {period} went. The full report is attached as a PDF and an image.',
+        'outro': '',
+    },
     EmailTemplate.PAYMENT_REMINDER: {
         'subject': 'Friendly reminder: invoice {invoice_no}',
         'intro': 'Hi {name}, invoice {invoice_no} is still showing as outstanding.',
@@ -86,8 +91,14 @@ def _copy(key, **context):
     return out
 
 
-def send_branded_email(*, to, key, template, context, attachments=None, **copy_context):
-    """Render and send one branded message. Returns True when it went out."""
+def send_branded_email(*, to, key, template, context, attachments=None, from_email=None,
+                       **copy_context):
+    """Render and send one branded message. Returns True when it went out.
+
+    *attachments* holds ``(filename, bytes, mimetype)`` tuples or ready-made
+    MIME parts, such as an inline image the body refers to by ``cid:``.
+    *from_email* defaults to ``DEFAULT_FROM_EMAIL``.
+    """
     recipients = [address for address in (to if isinstance(to, (list, tuple)) else [to]) if address]
     if not recipients:
         logger.warning('Skipping %s email: no recipient address.', key)
@@ -110,12 +121,20 @@ def send_branded_email(*, to, key, template, context, attachments=None, **copy_c
     message = EmailMultiAlternatives(
         subject=copy['subject'],
         body=strip_tags(html.replace('</p>', '</p>\n')),
-        from_email=settings.DEFAULT_FROM_EMAIL,
+        from_email=from_email or settings.DEFAULT_FROM_EMAIL,
         to=recipients,
     )
+    if from_email:
+        # Under Microsoft Graph, send from this mailbox rather than MS_GRAPH_SENDER.
+        from .graph_mail import address_only
+
+        message.graph_mailbox = address_only(from_email)
     message.attach_alternative(html, 'text/html')
-    for filename, content, mimetype in attachments or []:
-        message.attach(filename, content, mimetype)
+    for attachment in attachments or []:
+        if isinstance(attachment, tuple):
+            message.attach(*attachment)
+        else:
+            message.attach(attachment)
     message.send(fail_silently=False)
     return True
 

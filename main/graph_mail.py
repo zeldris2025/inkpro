@@ -239,10 +239,13 @@ def build_graph_message(message, *, save_to_sent_items=True):
 
 def _attachment_payload(attachment):
     """One Django attachment as a Graph fileAttachment, or None to skip it."""
+    content_id = None
     if hasattr(attachment, 'get_filename'):  # a MIMEBase instance
         filename = attachment.get_filename() or 'attachment'
         content = attachment.get_payload(decode=True) or b''
         mimetype = attachment.get_content_type()
+        # An image the HTML body shows with <img src="cid:...">.
+        content_id = (attachment.get('Content-ID') or '').strip('<> ') or None
     else:
         filename, content, mimetype = attachment
     if isinstance(content, str):
@@ -254,12 +257,16 @@ def _attachment_payload(attachment):
             filename, len(content), MAX_ATTACHMENT_BYTES,
         )
         return None
-    return {
+    payload = {
         '@odata.type': '#microsoft.graph.fileAttachment',
         'name': filename,
         'contentType': mimetype or 'application/octet-stream',
         'contentBytes': base64.b64encode(content).decode('ascii'),
     }
+    if content_id:
+        payload['isInline'] = True
+        payload['contentId'] = content_id
+    return payload
 
 
 class GraphEmailBackend(BaseEmailBackend):
@@ -308,10 +315,15 @@ class GraphEmailBackend(BaseEmailBackend):
     def mailbox_for(self, message):
         """Which mailbox Graph should send from.
 
+        A message may name its own mailbox in a ``graph_mailbox`` attribute
+        (the weekly report is sent from its own); that wins. Otherwise
         ``MS_GRAPH_SENDER`` wins when set, because the app registration is
         usually consented for exactly that mailbox; otherwise fall back to the
         message's own From address.
         """
+        chosen = address_only(getattr(message, 'graph_mailbox', '') or '')
+        if chosen:
+            return chosen
         return address_only(self.sender) or address_only(
             message.from_email or _setting('DEFAULT_FROM_EMAIL')
         )

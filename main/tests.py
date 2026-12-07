@@ -3814,3 +3814,156 @@ class MigrateOnBootTests(TestCase):
     def test_the_wsgi_module_migrates_on_load(self):
         source = (pathlib.Path(__file__).resolve().parent.parent / 'inkpro' / 'wsgi.py').read_text()
         self.assertIn('migrate_on_boot()', source)
+
+
+class WeeklyReportTests(TestCase):
+    """The Monday report: when it is due, that it goes out once, and what it carries."""
+
+    def setUp(self):
+        from main.models import ReportRecipient
+
+        ReportRecipient.objects.create(email='boss@example.com', name='Boss')
+        ReportRecipient.objects.create(email='off@example.com', is_active=False)
+
+    @staticmethod
+    def at(*args):
+        from datetime import datetime
+
+        return timezone.make_aware(datetime(*args))
+
+    def test_due_week_is_the_last_full_week_once_monday_7am_passes(self):
+        from datetime import date
+
+        from main.weekly_report import due_week
+
+        # Tuesday 8 Dec 2026: the week of Mon 30 Nov is due.
+        self.assertEqual(due_week(self.at(2026, 12, 8, 12)), date(2026, 11, 30))
+        # Monday 7 Dec before 7am: still the week before that.
+        self.assertEqual(due_week(self.at(2026, 12, 7, 6, 59)), date(2026, 11, 23))
+        self.assertEqual(due_week(self.at(2026, 12, 7, 7, 0)), date(2026, 11, 30))
+        # Sunday 13 Dec: unchanged until next Monday.
+        self.assertEqual(due_week(self.at(2026, 12, 13, 23)), date(2026, 11, 30))
+
+    def test_sends_once_from_the_agent_mailbox_with_pdf_and_png(self):
+        from main.models import WeeklyReport
+        from main.weekly_report import send_weekly_report_if_due
+
+        now = self.at(2026, 12, 7, 8)
+        row = send_weekly_report_if_due(now)
+        self.assertIsNotNone(row)
+        self.assertIsNone(send_weekly_report_if_due(now))
+        self.assertIsNone(send_weekly_report_if_due(self.at(2026, 12, 10, 9)))
+
+        self.assertEqual(len(mail.outbox), 1)
+        message = mail.outbox[0]
+        self.assertEqual(message.from_email, 'InkPro Agent <agent@ahliki.com>')
+        self.assertEqual(message.graph_mailbox, 'agent@ahliki.com')
+        self.assertEqual(message.to, ['boss@example.com'])
+        self.assertIn('30 Nov – 6 Dec 2026', message.subject)
+
+        files = {}
+        for attachment in message.attachments:
+            if isinstance(attachment, tuple):
+                files[attachment[0]] = attachment[1]
+            else:
+                self.assertEqual(attachment['Content-ID'], '<weekly-report>')
+        self.assertTrue(files['inkpro-weekly-report-2026-11-30.pdf'].startswith(b'%PDF'))
+        self.assertTrue(files['inkpro-weekly-report-2026-11-30.png'].startswith(b'\x89PNG'))
+        self.assertIn('cid:weekly-report', message.alternatives[0][0])
+
+        row = WeeklyReport.objects.get()
+        self.assertIsNotNone(row.sent_at)
+        self.assertEqual(row.recipients, 'boss@example.com')
+
+    def test_nothing_is_claimed_without_recipients(self):
+        from main.models import ReportRecipient, WeeklyReport
+        from main.weekly_report import send_weekly_report_if_due
+
+        ReportRecipient.objects.update(is_active=False)
+        self.assertIsNone(send_weekly_report_if_due(self.at(2026, 12, 7, 8)))
+        self.assertFalse(WeeklyReport.objects.exists())
+        self.assertEqual(mail.outbox, [])
+
+    def test_a_failed_send_is_retried_later_then_given_up(self):
+        from main.models import WeeklyReport
+        from main.weekly_report import send_weekly_report_if_due
+
+        with mock.patch('main.weekly_report.send_report', side_effect=GraphError('nope')) as send:
+            send_weekly_report_if_due(self.at(2026, 12, 7, 8))
+            # Too soon: the failed attempt's claim still stands.
+            send_weekly_report_if_due(self.at(2026, 12, 7, 8, 10))
+            self.assertEqual(send.call_count, 1)
+            send_weekly_report_if_due(self.at(2026, 12, 7, 9))
+            send_weekly_report_if_due(self.at(2026, 12, 7, 10))
+            send_weekly_report_if_due(self.at(2026, 12, 7, 11))
+            self.assertEqual(send.call_count, WeeklyReport.MAX_ATTEMPTS)
+        row = WeeklyReport.objects.get()
+        self.assertIsNone(row.sent_at)
+        self.assertIn('nope', row.error)
+
+    def test_report_counts_the_week(self):
+        from datetime import date
+
+        from main.models import Payment
+        from main.weekly_report import build_report, render
+
+        quote = Quote.objects.create(guest_name='Apia Fisheries', status=Quote.ACCEPTED, total=Decimal('900'))
+        Quote.objects.filter(pk=quote.pk).update(responded_at=self.at(2026, 12, 2, 10))
+        invoice = Invoice.objects.create(client_name='Apia Fisheries', invoice_amount=Decimal('900'),
+                                         date=date(2026, 12, 2))
+        Payment(invoice=invoice, amount=Decimal('400'), date=date(2026, 12, 3)).record()
+
+        report = build_report(date(2026, 11, 30))
+        self.assertEqual(report.this_week['accepted_count'], 1)
+        self.assertEqual(report.this_week['accepted_value'], Decimal('900'))
+        self.assertEqual(report.this_week['payments_value'], Decimal('400'))
+        self.assertEqual(report.invoiced_value, Decimal('900'))
+        self.assertEqual(report.outstanding, Decimal('500'))
+        self.assertEqual([q.pk for q in report.top_wins], [quote.pk])
+        self.assertEqual(len(report.trend), 8)
+        self.assertEqual(report.trend[0]['week_start'], date(2026, 10, 12))
+        self.assertEqual(sum(amount for _, amount, _ in report.ageing), Decimal('500'))
+        pdf, png = render(report)
+        self.assertTrue(pdf.startswith(b'%PDF') and png.startswith(b'\x89PNG'))
+
+    def test_scheduler_runs_on_app_service_unless_celery_beat_does(self):
+        from main.scheduler import scheduler_enabled
+
+        self.assertFalse(scheduler_enabled({}))
+        self.assertTrue(scheduler_enabled({'WEBSITE_SITE_NAME': 'inkpro'}))
+        with override_settings(CELERY_BROKER_URL='redis://x'):
+            self.assertFalse(scheduler_enabled({'WEBSITE_SITE_NAME': 'inkpro'}))
+        with override_settings(WEEKLY_REPORT_SCHEDULER='false'):
+            self.assertFalse(scheduler_enabled({'WEBSITE_SITE_NAME': 'inkpro'}))
+
+
+class GraphSenderAndInlineImageTests(TestCase):
+    def test_a_message_can_ask_for_its_own_mailbox(self):
+        from django.core.mail import EmailMessage
+
+        from main.graph_mail import GraphEmailBackend
+
+        backend = GraphEmailBackend(sender='inkpro@ahliki.com')
+        other_from = EmailMessage('s', 'b', 'quotes@example.com', ['x@example.com'])
+        self.assertEqual(backend.mailbox_for(other_from), 'inkpro@ahliki.com')
+        agent = EmailMessage('s', 'b', 'InkPro Agent <agent@ahliki.com>', ['x@example.com'])
+        agent.graph_mailbox = 'agent@ahliki.com'
+        self.assertEqual(backend.mailbox_for(agent), 'agent@ahliki.com')
+
+    def test_content_id_marks_an_attachment_inline(self):
+        from email.mime.image import MIMEImage
+
+        from django.core.mail import EmailMessage
+
+        from main.graph_mail import build_graph_message
+
+        image = MIMEImage(b'\x89PNG fake', 'png')
+        image.add_header('Content-ID', '<weekly-report>')
+        image.add_header('Content-Disposition', 'inline', filename='r.png')
+        message = EmailMessage('s', 'b', to=['x@example.com'])
+        message.attach(image)
+        message.attach('r.pdf', b'%PDF', 'application/pdf')
+        inline, pdf = build_graph_message(message)['message']['attachments']
+        self.assertTrue(inline['isInline'])
+        self.assertEqual(inline['contentId'], 'weekly-report')
+        self.assertNotIn('isInline', pdf)

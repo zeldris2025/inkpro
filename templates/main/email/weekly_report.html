@@ -1,0 +1,8 @@
+{% extends "main/email/base_email.html" %}
+{% block email_body %}
+<img src="cid:{{ image_cid }}" alt="InkPro weekly report, {{ report.period }}" width="532" style="display:block;width:100%;max-width:532px;height:auto;border:1px solid #e4e4e7;border-radius:10px;">
+
+<p style="text-align:center;margin:24px 0 0;">
+  <a href="{{ dashboard_url }}" style="display:inline-block;background:#0A0A0A;color:#FFD200;font-weight:800;font-size:15px;text-decoration:none;padding:14px 32px;border-radius:999px;">Open the dashboard →</a>
+</p>
+{% endblock %}

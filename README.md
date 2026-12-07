@@ -399,6 +399,10 @@ Sent on:
   (email, plus Slack if `SLACK_WEBHOOK_URL` is set).
 - **Approve & send** — the quote PDF with one-click accept/decline links.
 - **Overdue invoices** — a weekday-morning Celery Beat reminder.
+- **Weekly report** — every Monday at 7am (Apia), a one-page summary of the
+  previous week to everyone under *Admin › Report recipients*. It comes from
+  `WEEKLY_REPORT_FROM_EMAIL` (`agent@ahliki.com`), shows the report as an image
+  in the email body, and attaches it as a PDF and a PNG. See below.
 
 The default `EMAIL_BACKEND` prints to the console. Switch to SMTP — or, for the
 Microsoft 365 office mailbox, to Microsoft Graph — in `.env` to send for real.
@@ -470,8 +474,30 @@ setting at a broker and the same call sites start dispatching asynchronously:
 
 ```bash
 celery -A inkpro worker -l info
-celery -A inkpro beat -l info    # payment reminders
+celery -A inkpro beat -l info    # payment reminders and the weekly report
 ```
+
+**Weekly report** — `main/weekly_report.py`. On App Service, where there is no
+beat, each gunicorn worker runs a small scheduler thread (`main/scheduler.py`)
+that checks every ten minutes whether a report is due. Each week's report is
+claimed in the database before it is sent, so it goes out once however many
+workers check, and a failed send is retried up to three times, half an hour
+apart. The *Weekly reports* admin page logs each send and any error. Turn on
+**Always On** for the App Service, or a site that has been idle since the
+weekend sends the report late, on its next visit.
+
+Under Graph, the app registration must be allowed to send as
+`agent@ahliki.com` as well as the office mailbox. Check with
+`python manage.py graphcheck --from agent@ahliki.com --to you@example.com`.
+
+```bash
+python manage.py send_weekly_report --save .              # write the PDF and PNG, send nothing
+python manage.py send_weekly_report --to you@example.com  # send last week's report to you now
+python manage.py send_weekly_report --now                 # ...to the recipients now
+```
+
+The recipients' admin page also has a "Send last week’s report to the selected
+now" action.
 
 **WeasyPrint** — needs native cairo/pango libraries. When they are missing the
 quote still goes out: the customer gets the same branded document as an HTML

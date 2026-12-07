@@ -20,3 +20,8 @@ application = get_wsgi_application()
 from main.boot import migrate_on_boot  # noqa: E402
 
 migrate_on_boot()
+
+# Send the weekly report on hosts with no Celery beat. See main/scheduler.py.
+from main.scheduler import start_scheduler  # noqa: E402
+
+start_scheduler()

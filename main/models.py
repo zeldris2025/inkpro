@@ -1000,6 +1000,7 @@ class EmailTemplate(models.Model):
     STAFF_QUOTE_APPROVED = 'STAFF_QUOTE_APPROVED'
     PAYMENT_REMINDER = 'PAYMENT_REMINDER'
     STAFF_OVERDUE_DIGEST = 'STAFF_OVERDUE_DIGEST'
+    WEEKLY_REPORT = 'WEEKLY_REPORT'
     KEY_CHOICES = [
         (QUOTE_RECEIVED, 'Customer — quote request received'),
         (QUOTE_SENT, 'Customer — your quote is ready'),
@@ -1010,6 +1011,7 @@ class EmailTemplate(models.Model):
         (STAFF_QUOTE_APPROVED, 'Staff — your quote was approved'),
         (PAYMENT_REMINDER, 'Customer — payment reminder'),
         (STAFF_OVERDUE_DIGEST, 'Staff — daily overdue invoices summary'),
+        (WEEKLY_REPORT, 'Managers — weekly report'),
     ]
 
     key = models.CharField(max_length=40, choices=KEY_CHOICES, unique=True)
@@ -1031,3 +1033,46 @@ class EmailTemplate(models.Model):
                 return value
 
         return {'subject': fmt(self.subject), 'intro': fmt(self.intro), 'outro': fmt(self.outro)}
+
+
+class ReportRecipient(models.Model):
+    """Someone who gets the weekly report by email."""
+
+    email = models.EmailField(unique=True)
+    name = models.CharField(max_length=200, blank=True)
+    is_active = models.BooleanField(
+        default=True, help_text='Untick to stop sending the report here without deleting the address.'
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['email']
+        verbose_name = 'report recipient'
+
+    def __str__(self):
+        return f'{self.name} <{self.email}>' if self.name else self.email
+
+
+class WeeklyReport(models.Model):
+    """One week's report: claimed before sending, so it goes out exactly once.
+
+    Every web worker runs the scheduler, and Celery beat may too. Whoever
+    creates or reclaims this row for a week is the one that sends it.
+    """
+
+    #: Failed sends are retried this many times in all before giving up.
+    MAX_ATTEMPTS = 3
+
+    week_start = models.DateField(unique=True, help_text='First day of the reported week.')
+    attempts = models.PositiveIntegerField(default=0)
+    claimed_at = models.DateTimeField(null=True, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    recipients = models.TextField(blank=True, help_text='Who it was sent to, one per line.')
+    error = models.TextField(blank=True, help_text='Why the last attempt failed, if it did.')
+
+    class Meta:
+        ordering = ['-week_start']
+        verbose_name = 'weekly report'
+
+    def __str__(self):
+        return f'Week of {self.week_start:%d %b %Y}'

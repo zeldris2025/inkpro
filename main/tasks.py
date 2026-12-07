@@ -149,3 +149,15 @@ def send_payment_reminders_task(dry_run=False):
             logger.exception('Overdue summary to staff failed.')
     logger.info('Sent %s payment reminders; %s invoices overdue.', len(reminded), len(overdue))
     return {'overdue': overdue, 'reminded': reminded}
+
+
+@_task
+def send_weekly_report_task():
+    """Hourly under Celery beat: send the weekly report if one is due.
+
+    Safe to run as often as you like; the week is claimed before sending.
+    """
+    from .weekly_report import send_weekly_report_if_due
+
+    row = send_weekly_report_if_due()
+    return row.week_start.isoformat() if row else None
