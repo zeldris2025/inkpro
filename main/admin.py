@@ -282,7 +282,7 @@ class ReportRecipientAdmin(admin.ModelAdmin):
 
 @admin.register(WeeklyReport)
 class WeeklyReportAdmin(admin.ModelAdmin):
-    """A log of the scheduled reports, one row per period."""
+    """A log of the scheduled reports, one row per period. Rows are deleted after a week."""
 
     list_display = ('__str__', 'sent_at', 'attempts', 'short_error')
     readonly_fields = ('period_start', 'period_end', 'attempts', 'claimed_at', 'sent_at',

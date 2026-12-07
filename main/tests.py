@@ -4026,6 +4026,29 @@ class WeeklyReportTests(TestCase):
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, ['boss@example.com'])
 
+    def test_report_history_older_than_a_week_is_deleted(self):
+        from datetime import date, timedelta
+
+        from main.models import WeeklyReport
+        from main.weekly_report import purge_report_history
+
+        now = timezone.now()
+        old = WeeklyReport.objects.create(
+            period_start=date(2026, 11, 2), period_end=date(2026, 11, 9),
+            claimed_at=now - timedelta(days=8), sent_at=now - timedelta(days=8),
+        )
+        never_claimed = WeeklyReport.objects.create(
+            period_start=date(2026, 10, 26), period_end=date(2026, 11, 2),
+        )
+        recent = WeeklyReport.objects.create(
+            period_start=date(2026, 11, 30), period_end=date(2026, 12, 7),
+            claimed_at=now - timedelta(days=2), sent_at=now - timedelta(days=2),
+        )
+
+        self.assertEqual(purge_report_history(now), 2)
+        self.assertFalse(WeeklyReport.objects.filter(pk__in=[old.pk, never_claimed.pk]).exists())
+        self.assertTrue(WeeklyReport.objects.filter(pk=recent.pk).exists())
+
     def test_scheduler_runs_on_app_service_unless_celery_beat_does(self):
         from main.scheduler import scheduler_enabled
 

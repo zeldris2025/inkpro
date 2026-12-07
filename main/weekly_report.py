@@ -827,6 +827,19 @@ def send_report(schedule, index, recipients):
     )
 
 
+def purge_report_history(now=None):
+    """Delete report history older than ``WeeklyReport.KEEP_FOR``. Returns the count."""
+    from .models import WeeklyReport
+
+    now = now or timezone.now()
+    cutoff = now - WeeklyReport.KEEP_FOR
+    old = Q(claimed_at__lt=cutoff) | Q(claimed_at__isnull=True, period_end__lt=cutoff.date())
+    deleted, _ = WeeklyReport.objects.filter(old).delete()
+    if deleted:
+        logger.info('Deleted %s report history row(s) older than %s.', deleted, cutoff)
+    return deleted
+
+
 def send_report_if_due(now=None):
     """Send the scheduled report that is due, unless it has gone out already.
 
@@ -836,6 +849,7 @@ def send_report_if_due(now=None):
     from .models import ReportSchedule, WeeklyReport
 
     now = now or timezone.now()
+    purge_report_history(now)
     schedule = ReportSchedule.load()
     index = schedule.due_index(now)
     if index is None:

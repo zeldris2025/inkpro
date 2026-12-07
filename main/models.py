@@ -1196,6 +1196,9 @@ class WeeklyReport(models.Model):
 
     #: Failed sends are retried this many times in all before giving up.
     MAX_ATTEMPTS = 3
+    #: Rows older than this are deleted. A period stops being due a day after
+    #: its send time (ReportSchedule.GRACE), so an old row is never needed.
+    KEEP_FOR = timedelta(days=7)
 
     period_start = models.DateField(help_text='First day the report covers.')
     period_end = models.DateField(help_text='Day after the last day the report covers.')
