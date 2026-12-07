@@ -13,6 +13,7 @@ from .models import (
     Quote,
     QuoteItem,
     ReportRecipient,
+    ReportSchedule,
     ServiceCategory,
     UrgentFee,
     WeeklyReport,
@@ -179,37 +180,81 @@ class EmailTemplateAdmin(admin.ModelAdmin):
     list_filter = ('is_active',)
 
 
+@admin.register(ReportSchedule)
+class ReportScheduleAdmin(admin.ModelAdmin):
+    """When the management report goes out. There is only ever one schedule."""
+
+    fields = ('is_enabled', 'repeat', 'start_date', 'send_time', 'next_send', 'next_covers')
+    readonly_fields = ('next_send', 'next_covers')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def changelist_view(self, request, extra_context=None):
+        # A list of one row is a click too many: open the schedule itself.
+        from django.shortcuts import redirect
+
+        schedule = ReportSchedule.load()
+        return redirect(reverse('admin:main_reportschedule_change', args=[schedule.pk]))
+
+    @admin.display(description='Next report goes out')
+    def next_send(self, obj):
+        when = obj.next_send() if obj and obj.pk else None
+        if when is None:
+            return 'Never: the schedule is off.'
+        from django.utils import timezone
+
+        local = timezone.localtime(when)
+        return f'{local:%A} {local.day} {local:%B %Y} at {local:%H:%M} (Apia)'
+
+    @admin.display(description='It will cover')
+    def next_covers(self, obj):
+        when = obj.next_send() if obj and obj.pk else None
+        if when is None:
+            return '—'
+        from .weekly_report import period_label
+
+        index = max(obj.latest_index() + 1, 0)
+        return period_label(*obj.period(index))
+
+
 @admin.register(ReportRecipient)
 class ReportRecipientAdmin(admin.ModelAdmin):
-    """Who gets the weekly report, every Monday morning."""
+    """Who gets the management report, on the schedule set under Report schedule."""
 
     list_display = ('email', 'name', 'is_active', 'created_at')
     list_editable = ('is_active',)
     search_fields = ('email', 'name')
     actions = ['send_report_now']
 
-    @admin.action(description='Send last week’s report to the selected now')
+    @admin.action(description='Send the latest report to the selected now')
     def send_report_now(self, request, queryset):
-        from .weekly_report import due_week, send_report
+        from .weekly_report import period_label, send_report
 
         recipients = list(queryset.values_list('email', flat=True))
-        week = due_week()
+        schedule = ReportSchedule.load()
+        index = schedule.latest_index()
         try:
-            send_report(week, recipients)
+            send_report(schedule, index, recipients)
         except Exception as exc:
             self.message_user(request, f'The report could not be sent: {exc}', messages.ERROR)
             return
         self.message_user(
-            request, f'Report for the week of {week:%d %b %Y} sent to {", ".join(recipients)}.'
+            request,
+            f'Report for {period_label(*schedule.period(index))} sent to {", ".join(recipients)}.',
         )
 
 
 @admin.register(WeeklyReport)
 class WeeklyReportAdmin(admin.ModelAdmin):
-    """A log of the reports sent, one row per week."""
+    """A log of the scheduled reports, one row per period."""
 
     list_display = ('__str__', 'sent_at', 'attempts', 'short_error')
-    readonly_fields = ('week_start', 'attempts', 'claimed_at', 'sent_at', 'recipients', 'error')
+    readonly_fields = ('period_start', 'period_end', 'attempts', 'claimed_at', 'sent_at',
+                       'recipients', 'error')
 
     def has_add_permission(self, request):
         return False

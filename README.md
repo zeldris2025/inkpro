@@ -399,8 +399,10 @@ Sent on:
   (email, plus Slack if `SLACK_WEBHOOK_URL` is set).
 - **Approve & send** — the quote PDF with one-click accept/decline links.
 - **Overdue invoices** — a weekday-morning Celery Beat reminder.
-- **Weekly report** — every Monday at 7am (Apia), a one-page summary of the
-  previous week to everyone under *Admin › Report recipients*. It comes from
+- **Management report** — a one-page summary with charts, on the schedule set
+  under *Admin › Report schedule* (first send date, time, and a daily, weekly,
+  fortnightly or monthly repeat; weekly on Mondays at 7am to start with), to
+  everyone under *Admin › Report recipients*. It comes from
   `WEEKLY_REPORT_FROM_EMAIL` (`agent@ahliki.com`), shows the report as an image
   in the email body, and attaches it as a PDF and a PNG. See below.
 
@@ -477,14 +479,19 @@ celery -A inkpro worker -l info
 celery -A inkpro beat -l info    # payment reminders and the weekly report
 ```
 
-**Weekly report** — `main/weekly_report.py`. On App Service, where there is no
-beat, each gunicorn worker runs a small scheduler thread (`main/scheduler.py`)
-that checks every ten minutes whether a report is due. Each week's report is
+**Management report** — `main/weekly_report.py`. *Admin › Report schedule*
+sets when it goes out; each send covers the period since the previous one
+(the week just gone, the month just gone, and so on), and its wording and
+charts follow the repeat. On App Service, where there is no beat, each
+gunicorn worker runs a small scheduler thread (`main/scheduler.py`) that
+checks every five minutes whether a report is due. Each period's report is
 claimed in the database before it is sent, so it goes out once however many
 workers check, and a failed send is retried up to three times, half an hour
-apart. The *Weekly reports* admin page logs each send and any error. Turn on
-**Always On** for the App Service, or a site that has been idle since the
-weekend sends the report late, on its next visit.
+apart. A send missed by more than a day (the site was down, or the schedule
+was saved with a past date) is skipped rather than sent late. *Admin ›
+Report history* logs each send and any error. Turn on **Always On** for the
+App Service, or a site that has been idle sends the report late, on its next
+visit.
 
 Under Graph, the app registration must be allowed to send as
 `agent@ahliki.com` as well as the office mailbox. Check with
@@ -492,11 +499,11 @@ Under Graph, the app registration must be allowed to send as
 
 ```bash
 python manage.py send_weekly_report --save .              # write the PDF and PNG, send nothing
-python manage.py send_weekly_report --to you@example.com  # send last week's report to you now
+python manage.py send_weekly_report --to you@example.com  # send the latest report to you now
 python manage.py send_weekly_report --now                 # ...to the recipients now
 ```
 
-The recipients' admin page also has a "Send last week’s report to the selected
+The recipients' admin page also has a "Send the latest report to the selected
 now" action.
 
 **WeasyPrint** — needs native cairo/pango libraries. When they are missing the

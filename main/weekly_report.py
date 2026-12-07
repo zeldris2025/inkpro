@@ -1,10 +1,10 @@
-"""The weekly report: a one-page summary of the week, emailed to the managers.
+"""The management report: a one-page summary, emailed on a schedule.
 
-Every Monday morning (``WEEKLY_REPORT_WEEKDAY``/``WEEKLY_REPORT_HOUR``, local
-time) the recipients listed in the admin under *Report recipients* get an email
-from ``WEEKLY_REPORT_FROM_EMAIL`` covering the previous seven days. The email
-body shows the report as an image, and the report is attached as a PDF and a
-PNG.
+When it goes out is set in the admin under *Report schedule*: a first send
+date, a time (Apia) and a repeat (daily, weekly, fortnightly or monthly). Each
+send covers the period since the previous one and goes to the addresses under
+*Report recipients*, from ``WEEKLY_REPORT_FROM_EMAIL``. The email body shows
+the report as an image, and the report is attached as a PDF and a PNG.
 
 The page is laid out once, as a list of drawing operations, and then painted
 twice: by ReportLab into the PDF and by Pillow into the PNG. Both are pure
@@ -14,12 +14,12 @@ two copies identical.
 What sends it:
 
 * ``main.scheduler`` on App Service, where there is no Celery beat;
-* Celery beat, hourly, wherever a broker is configured;
+* Celery beat, every few minutes, wherever a broker is configured;
 * ``manage.py send_weekly_report``, by hand or from any cron.
 
-All three call ``send_weekly_report_if_due``, which claims the week's
-``WeeklyReport`` row before sending, so the report goes out once however many
-of them run.
+All three call ``send_report_if_due``, which claims the period's
+``WeeklyReport`` log row before sending, so the report goes out once however
+many of them run.
 """
 
 import io
@@ -76,55 +76,58 @@ PAGE_HEIGHT = 842
 MARGIN = 36
 #: The PNG is drawn at this many pixels per point, sharp on a phone screen.
 PNG_SCALE = 2
-#: Weeks of history behind the trend chart and the sparklines.
-TREND_WEEKS = 8
+#: Periods of history behind the trend chart and the sparklines.
+TREND_PERIODS = 8
 
 
 # == the figures ==============================================================
 
-def week_bounds(week_start):
-    """Aware datetimes for the start of *week_start* and seven days later."""
-    start = timezone.make_aware(datetime.combine(week_start, time.min))
-    return start, start + timedelta(days=7)
+def day_bounds(first, end):
+    """Aware datetimes from the start of *first* to the start of *end*."""
+    def midnight(day):
+        return timezone.make_aware(datetime.combine(day, time.min))
+
+    return midnight(first), midnight(end)
 
 
-def due_week(now=None):
-    """First day of the week whose report is due by *now*.
+def period_label(first, end):
+    """"7 Dec 2026", "1 – 7 Dec 2026" or "24 Nov – 30 Nov 2026" for [first, end)."""
+    last = end - timedelta(days=1)
+    if last <= first:
+        return f'{first.day} {first:%b %Y}'
+    if first.year != last.year:
+        return f'{first.day} {first:%b %Y} – {last.day} {last:%b %Y}'
+    if first.month != last.month:
+        return f'{first.day} {first:%b} – {last.day} {last:%b %Y}'
+    return f'{first.day} – {last.day} {last:%b %Y}'
 
-    The report for the seven days before each send time (Monday 7am by
-    default) becomes due at that send time and stays due until the next one.
-    """
-    local = timezone.localtime(now or timezone.now())
-    send_day = local.date() - timedelta(days=(local.weekday() - settings.WEEKLY_REPORT_WEEKDAY) % 7)
-    if send_day == local.date() and local.hour < settings.WEEKLY_REPORT_HOUR:
-        send_day -= timedelta(days=7)
-    return send_day - timedelta(days=7)
 
+def _short_label(first, repeat):
+    """The trend chart's x-axis label for a period starting on *first*."""
+    from .models import ReportSchedule
 
-def period_label(week_start):
-    """"1 – 7 Dec 2026", or "24 Nov – 30 Nov 2026" across a month."""
-    end = week_start + timedelta(days=6)
-    if week_start.year != end.year:
-        return f'{week_start.day} {week_start:%b %Y} – {end.day} {end:%b %Y}'
-    if week_start.month != end.month:
-        return f'{week_start.day} {week_start:%b} – {end.day} {end:%b %Y}'
-    return f'{week_start.day} – {end.day} {end:%b %Y}'
+    if repeat == ReportSchedule.MONTHLY:
+        return f'{first:%b}'
+    if repeat == ReportSchedule.DAILY:
+        return f'{first:%a} {first.day}'
+    return f'{first.day} {first:%b}'
 
 
 def _total(queryset, field_name):
     return queryset.aggregate(total=Sum(field_name))['total'] or Decimal('0')
 
 
-def _week_figures(week_start):
-    """The figures that are compared week on week."""
+def _period_figures(first, end):
+    """The figures that are compared period on period, for [first, end)."""
     from .models import Payment, Quote
 
-    start, end = week_bounds(week_start)
-    accepted = Quote.objects.filter(status=Quote.ACCEPTED, responded_at__gte=start, responded_at__lt=end)
-    payments = Payment.objects.filter(date__gte=week_start, date__lt=week_start + timedelta(days=7))
+    start, stop = day_bounds(first, end)
+    accepted = Quote.objects.filter(status=Quote.ACCEPTED, responded_at__gte=start, responded_at__lt=stop)
+    payments = Payment.objects.filter(date__gte=first, date__lt=end)
     return {
-        'week_start': week_start,
-        'requests': Quote.objects.filter(submitted_at__gte=start, submitted_at__lt=end).count(),
+        'start': first,
+        'end': end,
+        'requests': Quote.objects.filter(submitted_at__gte=start, submitted_at__lt=stop).count(),
         'accepted_count': accepted.count(),
         'accepted_value': _total(accepted, 'total'),
         'payments_count': payments.count(),
@@ -134,8 +137,12 @@ def _week_figures(week_start):
 
 @dataclass
 class Report:
-    week_start: object
+    period_start: object
+    period_end: object
     period: str
+    adjective: str  # "weekly"
+    noun: str  # "week"
+    repeat: str
     trend: list
     declined: int
     declined_value: Decimal
@@ -154,16 +161,16 @@ class Report:
     generated_at: object = None
 
     @property
-    def this_week(self):
+    def current(self):
         return self.trend[-1]
 
     @property
-    def last_week(self):
+    def previous(self):
         return self.trend[-2]
 
     @property
     def filename_stem(self):
-        return f'inkpro-weekly-report-{self.week_start.isoformat()}'
+        return f'inkpro-{self.adjective}-report-{self.period_start.isoformat()}'
 
 
 def _ageing(unpaid):
@@ -183,35 +190,40 @@ def _ageing(unpaid):
     return rows
 
 
-def build_report(week_start):
-    """Gather everything the report shows for the week starting *week_start*."""
+def build_report(schedule, index):
+    """Gather everything send number *index* of *schedule* reports on."""
     from .models import Customer, Invoice, Quote
 
-    start, end = week_bounds(week_start)
-    invoiced = Invoice.objects.filter(date__gte=week_start, date__lt=week_start + timedelta(days=7))
+    first, end = schedule.period(index)
+    start, stop = day_bounds(first, end)
+    invoiced = Invoice.objects.filter(date__gte=first, date__lt=end)
     unpaid = Invoice.objects.exclude(payment_status__in=[Invoice.PAID, Invoice.TBC]).filter(balance__gt=0)
     overdue_cutoff = timezone.localdate() - timedelta(days=Invoice.PAYMENT_TERMS_DAYS)
     overdue = unpaid.filter(date__lt=overdue_cutoff)
     invoiced_totals = invoiced.aggregate(n=Count('id'), total=Sum('invoice_amount'))
     overdue_totals = overdue.aggregate(n=Count('id'), total=Sum('balance'))
-    declined = Quote.objects.filter(status=Quote.DECLINED, responded_at__gte=start, responded_at__lt=end)
+    declined = Quote.objects.filter(status=Quote.DECLINED, responded_at__gte=start, responded_at__lt=stop)
     awaiting = Quote.objects.awaiting_staff()
 
     return Report(
-        week_start=week_start,
-        period=period_label(week_start),
+        period_start=first,
+        period_end=end,
+        period=period_label(first, end),
+        adjective=schedule.adjective,
+        noun=schedule.noun,
+        repeat=schedule.repeat,
         trend=[
-            _week_figures(week_start - timedelta(weeks=back))
-            for back in range(TREND_WEEKS - 1, -1, -1)
+            _period_figures(*schedule.period(index - back))
+            for back in range(TREND_PERIODS - 1, -1, -1)
         ],
         declined=declined.count(),
         declined_value=_total(declined, 'total'),
         requested_value=_total(
-            Quote.objects.filter(submitted_at__gte=start, submitted_at__lt=end), 'total'
+            Quote.objects.filter(submitted_at__gte=start, submitted_at__lt=stop), 'total'
         ),
         awaiting_approval=awaiting.count(),
         awaiting_value=_total(awaiting, 'total'),
-        new_customers=Customer.objects.filter(created_at__gte=start, created_at__lt=end).count(),
+        new_customers=Customer.objects.filter(created_at__gte=start, created_at__lt=stop).count(),
         invoiced_count=invoiced_totals['n'] or 0,
         invoiced_value=invoiced_totals['total'] or Decimal('0'),
         outstanding=_total(unpaid, 'balance'),
@@ -219,7 +231,7 @@ def build_report(week_start):
         overdue_value=overdue_totals['total'] or Decimal('0'),
         ageing=_ageing(unpaid),
         top_wins=list(
-            Quote.objects.filter(status=Quote.ACCEPTED, responded_at__gte=start, responded_at__lt=end)
+            Quote.objects.filter(status=Quote.ACCEPTED, responded_at__gte=start, responded_at__lt=stop)
             .select_related('customer__user')
             .order_by('-total')[:4]
         ),
@@ -317,13 +329,14 @@ def _compact(value):
     return f'${value:,.0f}'
 
 
-def _delta(now, before, money=False):
-    """("+3 vs last week", ink) for a week-on-week comparison."""
+def _delta(now, before, noun, money=False):
+    """("+3 vs last week", ink) for a period-on-period comparison."""
+    earlier = 'the day before' if noun == 'day' else f'last {noun}'
     diff = now - before
     if not diff:
-        return 'No change vs last week', SECONDARY
+        return f'Same as {earlier}', SECONDARY
     amount = _compact(abs(diff)) if money else f'{abs(diff):,}'
-    return f'{"+" if diff > 0 else "−"}{amount} vs last week', SUCCESS if diff > 0 else CRITICAL
+    return f'{"+" if diff > 0 else "−"}{amount} vs {earlier}', SUCCESS if diff > 0 else CRITICAL
 
 
 def _nice_scale(peak, intervals=4):
@@ -360,19 +373,19 @@ def _sparkline(page, x, y, w, h, values):
 
 
 def _tiles(page, report, top):
-    this, last = report.this_week, report.last_week
+    this, last, noun = report.current, report.previous, report.noun
     gap = 10
     width = (PAGE_WIDTH - 2 * MARGIN - 3 * gap) / 4
     height = 100
     pad = 11
     tiles = [
-        ('Quote requests', f'{this["requests"]:,}', _delta(this['requests'], last['requests']),
+        ('Quote requests', f'{this["requests"]:,}', _delta(this['requests'], last['requests'], noun),
          [week['requests'] for week in report.trend]),
         ('Quotes won', _compact(this['accepted_value']),
-         _delta(this['accepted_value'], last['accepted_value'], money=True),
+         _delta(this['accepted_value'], last['accepted_value'], noun, money=True),
          [week['accepted_value'] for week in report.trend]),
         ('Payments received', _compact(this['payments_value']),
-         _delta(this['payments_value'], last['payments_value'], money=True),
+         _delta(this['payments_value'], last['payments_value'], noun, money=True),
          [week['payments_value'] for week in report.trend]),
         ('Outstanding', _compact(report.outstanding), None, None),
     ]
@@ -422,9 +435,10 @@ def _trend_chart(page, report, top):
     """Quotes won and payments received per week: grouped columns, one money axis."""
     left, right = MARGIN, PAGE_WIDTH - MARGIN
     page.text(left, top + 16, 'Quotes won and payments received', size=10, weight='bold')
-    this = report.this_week
+    this = report.current
     page.text(left, top + 29,
-              f'Weekly totals, last {TREND_WEEKS} weeks. This week: {_money(this["accepted_value"])} won, '
+              f'{report.adjective.capitalize()} totals, last {TREND_PERIODS} {report.noun}s. '
+              f'This {report.noun}: {_money(this["accepted_value"])} won, '
               f'{_money(this["payments_value"])} received.', size=7.5, color=SECONDARY)
     _legend(page, right, top + 16, [('Quotes won', SERIES_1), ('Payments received', SERIES_2)])
 
@@ -457,8 +471,7 @@ def _trend_chart(page, report, top):
             if value and h < 1:
                 h = 1
             page.bar(centre + offset, plot_bottom - h, bar_w, h, colour, radius=2)
-        start = week['week_start']
-        page.text(centre, plot_bottom + 12, f'{start.day} {start:%b}', size=7,
+        page.text(centre, plot_bottom + 12, _short_label(week['start'], report.repeat), size=7,
                   weight='bold' if current else 'regular', color=INK if current else SECONDARY,
                   align='center')
     page.line(plot_left, plot_bottom, right, plot_bottom, BASELINE, 0.75)
@@ -467,8 +480,8 @@ def _trend_chart(page, report, top):
 
 def _pipeline_chart(page, report, x, top, width):
     """This week's quote flow: horizontal bars, count at the tip, value beside the label."""
-    this = report.this_week
-    page.text(x, top + 16, 'Quotes this week', size=10, weight='bold')
+    this = report.current
+    page.text(x, top + 16, f'Quotes this {report.noun}', size=10, weight='bold')
     page.text(x, top + 29, 'Number of quotes, with their value', size=7.5, color=SECONDARY)
     rows = [
         ('Requested', this['requests'], report.requested_value),
@@ -564,7 +577,7 @@ def layout(report):
         page.image(logo, MARGIN, 17, 36 * img_w / img_h, 36)
     else:
         page.text(MARGIN, 44, 'InkPro', size=22, weight='bold', color=YELLOW)
-    page.text(right, 30, 'WEEKLY MANAGEMENT REPORT', size=7, weight='bold', color=YELLOW, align='right')
+    page.text(right, 30, f'{report.adjective.upper()} MANAGEMENT REPORT', size=7, weight='bold', color=YELLOW, align='right')
     page.text(right, 50, report.period, size=15, weight='bold', color=WHITE, align='right')
     third = PAGE_WIDTH / 3
     for index, colour in enumerate((CYAN, MAGENTA, YELLOW)):
@@ -575,7 +588,7 @@ def layout(report):
     y = _tiles(page, report, y + 12)
 
     # -- trend ---------------------------------------------------------------
-    y = _section(page, y + 30, 'Last 8 weeks')
+    y = _section(page, y + 30, f'Last {TREND_PERIODS} {report.noun}s')
     y = _trend_chart(page, report, y + 4)
 
     # -- quotes and receivables ----------------------------------------------
@@ -594,8 +607,8 @@ def layout(report):
             for quote in report.top_wins]
     chase = [(invoice.client, f'{invoice.days_overdue} days', _money(invoice.balance))
              for invoice in report.chase_up]
-    _table(page, MARGIN, y + 4, col_w, 'Biggest wins this week', ('CLIENT', 'QUOTE', 'VALUE'),
-           wins, 'No quotes accepted this week.')
+    _table(page, MARGIN, y + 4, col_w, f'Biggest wins this {report.noun}',
+           ('CLIENT', 'QUOTE', 'VALUE'), wins, f'No quotes accepted this {report.noun}.')
     _table(page, second, y + 4, col_w, 'Largest overdue balances', ('CLIENT', 'OVERDUE', 'BALANCE'),
            chase, 'Nothing overdue.')
 
@@ -763,12 +776,12 @@ def active_recipients():
     return list(ReportRecipient.objects.filter(is_active=True).values_list('email', flat=True))
 
 
-def send_report(week_start, recipients):
-    """Build the report for *week_start* and email it to *recipients*."""
+def send_report(schedule, index, recipients):
+    """Build send number *index* of *schedule* and email it to *recipients*."""
     from .emails import send_branded_email
     from .models import EmailTemplate
 
-    report = build_report(week_start)
+    report = build_report(schedule, index)
     pdf, png = render(report)
     stem = report.filename_stem
     inline = MIMEImage(png, 'png')
@@ -790,27 +803,33 @@ def send_report(week_start, recipients):
         ],
         from_email=settings.WEEKLY_REPORT_FROM_EMAIL,
         period=report.period,
+        frequency=report.adjective,
     )
 
 
-def send_weekly_report_if_due(now=None):
-    """Send the report that is due, unless it has gone out already.
+def send_report_if_due(now=None):
+    """Send the scheduled report that is due, unless it has gone out already.
 
-    Returns the ``WeeklyReport`` row when this call sent it, otherwise None.
-    Safe to call as often as you like, from as many processes as you like.
+    Returns the ``WeeklyReport`` log row when this call sent it, otherwise
+    None. Safe to call as often as you like, from as many processes as you like.
     """
-    from .models import WeeklyReport
+    from .models import ReportSchedule, WeeklyReport
 
     now = now or timezone.now()
+    schedule = ReportSchedule.load()
+    index = schedule.due_index(now)
+    if index is None:
+        return None
     recipients = active_recipients()
     if not recipients:
-        logger.info('Weekly report not sent: no active report recipients in the admin.')
+        logger.info('Report not sent: no active report recipients in the admin.')
         return None
 
-    row, _ = WeeklyReport.objects.get_or_create(week_start=due_week(now))
+    first, end = schedule.period(index)
+    row, _ = WeeklyReport.objects.get_or_create(period_start=first, period_end=end)
     if row.sent_at or row.attempts >= WeeklyReport.MAX_ATTEMPTS:
         return None
-    # Claim the week. The update only matches while nobody else holds a
+    # Claim the period. The update only matches while nobody else holds a
     # live claim, so exactly one caller gets a row back.
     claimed = (
         WeeklyReport.objects.filter(pk=row.pk, sent_at__isnull=True, attempts=row.attempts)
@@ -822,9 +841,9 @@ def send_weekly_report_if_due(now=None):
 
     row.refresh_from_db()
     try:
-        send_report(row.week_start, recipients)
+        send_report(schedule, index, recipients)
     except Exception as exc:
-        logger.exception('Weekly report for %s failed (attempt %s).', row.week_start, row.attempts)
+        logger.exception('Report for %s failed (attempt %s).', row, row.attempts)
         row.error = f'{type(exc).__name__}: {exc}'[:2000]
         row.save(update_fields=['error'])
         return None
@@ -832,5 +851,5 @@ def send_weekly_report_if_due(now=None):
     row.recipients = '\n'.join(recipients)
     row.error = ''
     row.save(update_fields=['sent_at', 'recipients', 'error'])
-    logger.info('Weekly report for %s sent to %s.', row.week_start, ', '.join(recipients))
+    logger.info('Report for %s sent to %s.', row, ', '.join(recipients))
     return row

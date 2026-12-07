@@ -3817,13 +3817,18 @@ class MigrateOnBootTests(TestCase):
 
 
 class WeeklyReportTests(TestCase):
-    """The Monday report: when it is due, that it goes out once, and what it carries."""
+    """The scheduled report: when it is due, that it goes out once, and what it carries."""
 
     def setUp(self):
-        from main.models import ReportRecipient
+        from datetime import date, time
+
+        from main.models import ReportRecipient, ReportSchedule
 
         ReportRecipient.objects.create(email='boss@example.com', name='Boss')
         ReportRecipient.objects.create(email='off@example.com', is_active=False)
+        # Weekly, Mondays at 7am, from Monday 23 Nov 2026.
+        ReportSchedule.objects.create(pk=1, repeat=ReportSchedule.WEEKLY,
+                                      start_date=date(2026, 11, 23), send_time=time(7, 0))
 
     @staticmethod
     def at(*args):
@@ -3831,35 +3836,71 @@ class WeeklyReportTests(TestCase):
 
         return timezone.make_aware(datetime(*args))
 
-    def test_due_week_is_the_last_full_week_once_monday_7am_passes(self):
+    @staticmethod
+    def schedule(**changes):
+        from main.models import ReportSchedule
+
+        schedule = ReportSchedule.load()
+        for name, value in changes.items():
+            setattr(schedule, name, value)
+        schedule.save()
+        return schedule
+
+    def test_weekly_send_covers_the_week_just_gone(self):
         from datetime import date
 
-        from main.weekly_report import due_week
+        schedule = self.schedule()
+        # Before Monday 7 Dec 7am, the latest send was Monday 30 Nov.
+        self.assertEqual(schedule.period(schedule.latest_index(self.at(2026, 12, 7, 6, 59))),
+                         (date(2026, 11, 23), date(2026, 11, 30)))
+        index = schedule.latest_index(self.at(2026, 12, 7, 7, 0))
+        self.assertEqual(schedule.period(index), (date(2026, 11, 30), date(2026, 12, 7)))
+        self.assertEqual(timezone.localtime(schedule.next_send(self.at(2026, 12, 7, 7, 0))),
+                         self.at(2026, 12, 14, 7, 0))
 
-        # Tuesday 8 Dec 2026: the week of Mon 30 Nov is due.
-        self.assertEqual(due_week(self.at(2026, 12, 8, 12)), date(2026, 11, 30))
-        # Monday 7 Dec before 7am: still the week before that.
-        self.assertEqual(due_week(self.at(2026, 12, 7, 6, 59)), date(2026, 11, 23))
-        self.assertEqual(due_week(self.at(2026, 12, 7, 7, 0)), date(2026, 11, 30))
-        # Sunday 13 Dec: unchanged until next Monday.
-        self.assertEqual(due_week(self.at(2026, 12, 13, 23)), date(2026, 11, 30))
+    def test_due_only_within_a_day_of_the_send_time(self):
+        schedule = self.schedule()
+        self.assertIsNotNone(schedule.due_index(self.at(2026, 12, 7, 7, 5)))
+        self.assertIsNotNone(schedule.due_index(self.at(2026, 12, 8, 6, 59)))
+        self.assertIsNone(schedule.due_index(self.at(2026, 12, 8, 7, 1)))
+        # Nothing before the first send, nor while the schedule is off.
+        self.assertIsNone(schedule.due_index(self.at(2026, 11, 20, 9)))
+        self.assertIsNone(self.schedule(is_enabled=False).due_index(self.at(2026, 12, 7, 7, 5)))
+
+    def test_daily_fortnightly_and_monthly_repeats(self):
+        from datetime import date, time
+
+        from main.models import ReportSchedule
+
+        daily = self.schedule(repeat=ReportSchedule.DAILY, start_date=date(2026, 12, 1),
+                              send_time=time(18, 30))
+        self.assertEqual(daily.period(daily.latest_index(self.at(2026, 12, 8, 18, 30))),
+                         (date(2026, 12, 7), date(2026, 12, 8)))
+        fortnightly = self.schedule(repeat=ReportSchedule.FORTNIGHTLY, start_date=date(2026, 11, 23),
+                                    send_time=time(7, 0))
+        self.assertEqual(fortnightly.occurrence(1), date(2026, 12, 7))
+        self.assertIsNone(fortnightly.due_index(self.at(2026, 11, 30, 7, 5)))
+        monthly = self.schedule(repeat=ReportSchedule.MONTHLY, start_date=date(2026, 1, 31))
+        # The 31st clamps to the end of shorter months without drifting.
+        self.assertEqual(monthly.occurrence(1), date(2026, 2, 28))
+        self.assertEqual(monthly.occurrence(2), date(2026, 3, 31))
+        self.assertEqual(monthly.period(11), (date(2026, 11, 30), date(2026, 12, 31)))
 
     def test_sends_once_from_the_agent_mailbox_with_pdf_and_png(self):
         from main.models import WeeklyReport
-        from main.weekly_report import send_weekly_report_if_due
+        from main.weekly_report import send_report_if_due
 
-        now = self.at(2026, 12, 7, 8)
-        row = send_weekly_report_if_due(now)
+        row = send_report_if_due(self.at(2026, 12, 7, 8))
         self.assertIsNotNone(row)
-        self.assertIsNone(send_weekly_report_if_due(now))
-        self.assertIsNone(send_weekly_report_if_due(self.at(2026, 12, 10, 9)))
+        self.assertIsNone(send_report_if_due(self.at(2026, 12, 7, 8)))
+        self.assertIsNone(send_report_if_due(self.at(2026, 12, 7, 20)))
 
         self.assertEqual(len(mail.outbox), 1)
         message = mail.outbox[0]
         self.assertEqual(message.from_email, 'InkPro Agent <agent@ahliki.com>')
         self.assertEqual(message.graph_mailbox, 'agent@ahliki.com')
         self.assertEqual(message.to, ['boss@example.com'])
-        self.assertIn('30 Nov – 6 Dec 2026', message.subject)
+        self.assertEqual(message.subject, 'InkPro weekly report: 30 Nov – 6 Dec 2026')
 
         files = {}
         for attachment in message.attachments:
@@ -3875,36 +3916,46 @@ class WeeklyReportTests(TestCase):
         self.assertIsNotNone(row.sent_at)
         self.assertEqual(row.recipients, 'boss@example.com')
 
+    def test_a_monthly_report_says_monthly(self):
+        from datetime import date
+
+        from main.models import ReportSchedule
+        from main.weekly_report import send_report_if_due
+
+        self.schedule(repeat=ReportSchedule.MONTHLY, start_date=date(2026, 12, 1))
+        send_report_if_due(self.at(2026, 12, 1, 7, 30))
+        self.assertEqual(mail.outbox[0].subject, 'InkPro monthly report: 1 – 30 Nov 2026')
+
     def test_nothing_is_claimed_without_recipients(self):
         from main.models import ReportRecipient, WeeklyReport
-        from main.weekly_report import send_weekly_report_if_due
+        from main.weekly_report import send_report_if_due
 
         ReportRecipient.objects.update(is_active=False)
-        self.assertIsNone(send_weekly_report_if_due(self.at(2026, 12, 7, 8)))
+        self.assertIsNone(send_report_if_due(self.at(2026, 12, 7, 8)))
         self.assertFalse(WeeklyReport.objects.exists())
         self.assertEqual(mail.outbox, [])
 
     def test_a_failed_send_is_retried_later_then_given_up(self):
         from main.models import WeeklyReport
-        from main.weekly_report import send_weekly_report_if_due
+        from main.weekly_report import send_report_if_due
 
         with mock.patch('main.weekly_report.send_report', side_effect=GraphError('nope')) as send:
-            send_weekly_report_if_due(self.at(2026, 12, 7, 8))
+            send_report_if_due(self.at(2026, 12, 7, 8))
             # Too soon: the failed attempt's claim still stands.
-            send_weekly_report_if_due(self.at(2026, 12, 7, 8, 10))
+            send_report_if_due(self.at(2026, 12, 7, 8, 10))
             self.assertEqual(send.call_count, 1)
-            send_weekly_report_if_due(self.at(2026, 12, 7, 9))
-            send_weekly_report_if_due(self.at(2026, 12, 7, 10))
-            send_weekly_report_if_due(self.at(2026, 12, 7, 11))
+            send_report_if_due(self.at(2026, 12, 7, 9))
+            send_report_if_due(self.at(2026, 12, 7, 10))
+            send_report_if_due(self.at(2026, 12, 7, 11))
             self.assertEqual(send.call_count, WeeklyReport.MAX_ATTEMPTS)
         row = WeeklyReport.objects.get()
         self.assertIsNone(row.sent_at)
         self.assertIn('nope', row.error)
 
-    def test_report_counts_the_week(self):
+    def test_report_counts_the_period(self):
         from datetime import date
 
-        from main.models import Payment
+        from main.models import Payment, ReportSchedule
         from main.weekly_report import build_report, render
 
         quote = Quote.objects.create(guest_name='Apia Fisheries', status=Quote.ACCEPTED, total=Decimal('900'))
@@ -3913,18 +3964,26 @@ class WeeklyReportTests(TestCase):
                                          date=date(2026, 12, 2))
         Payment(invoice=invoice, amount=Decimal('400'), date=date(2026, 12, 3)).record()
 
-        report = build_report(date(2026, 11, 30))
-        self.assertEqual(report.this_week['accepted_count'], 1)
-        self.assertEqual(report.this_week['accepted_value'], Decimal('900'))
-        self.assertEqual(report.this_week['payments_value'], Decimal('400'))
+        report = build_report(ReportSchedule.load(), 2)  # 30 Nov – 6 Dec
+        self.assertEqual(report.current['accepted_count'], 1)
+        self.assertEqual(report.current['accepted_value'], Decimal('900'))
+        self.assertEqual(report.current['payments_value'], Decimal('400'))
         self.assertEqual(report.invoiced_value, Decimal('900'))
         self.assertEqual(report.outstanding, Decimal('500'))
         self.assertEqual([q.pk for q in report.top_wins], [quote.pk])
         self.assertEqual(len(report.trend), 8)
-        self.assertEqual(report.trend[0]['week_start'], date(2026, 10, 12))
+        self.assertEqual(report.trend[0]['start'], date(2026, 10, 12))
         self.assertEqual(sum(amount for _, amount, _ in report.ageing), Decimal('500'))
         pdf, png = render(report)
         self.assertTrue(pdf.startswith(b'%PDF') and png.startswith(b'\x89PNG'))
+
+    def test_schedule_admin_opens_the_one_schedule(self):
+        admin_user = User.objects.create_superuser('owner', 'owner@example.com', 'pw')
+        self.client.force_login(admin_user)
+        response = self.client.get(reverse('admin:main_reportschedule_changelist'))
+        self.assertRedirects(response, reverse('admin:main_reportschedule_change', args=[1]))
+        page = self.client.get(reverse('admin:main_reportschedule_change', args=[1]))
+        self.assertContains(page, 'Next report goes out')
 
     def test_scheduler_runs_on_app_service_unless_celery_beat_does(self):
         from main.scheduler import scheduler_enabled

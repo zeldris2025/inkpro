@@ -64,7 +64,7 @@ DEFAULT_COPY = {
         'outro': '',
     },
     EmailTemplate.WEEKLY_REPORT: {
-        'subject': 'InkPro weekly report: {period}',
+        'subject': 'InkPro {frequency} report: {period}',
         'intro': 'Here’s how {period} went. The full report is attached as a PDF and an image.',
         'outro': '',
     },

@@ -26,7 +26,8 @@ app.conf.beat_schedule = {
     },
     'send-weekly-report': {
         'task': 'main.send_weekly_report_task',
-        # Hourly; the task itself knows when the report is due and sends it once.
-        'schedule': crontab(minute=5),
+        # Every five minutes; the task reads the schedule set in the admin and
+        # sends each report once.
+        'schedule': crontab(minute='*/5'),
     },
 }

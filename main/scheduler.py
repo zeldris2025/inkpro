@@ -1,14 +1,14 @@
-"""A small in-process scheduler for the weekly report.
+"""A small in-process scheduler for the management report.
 
 App Service runs gunicorn and nothing else: there is no Celery beat and no
 cron. ``start_scheduler`` (called from ``inkpro.wsgi``) starts a daemon thread
-in each web worker that checks every few minutes whether a weekly report is
-due. ``send_weekly_report_if_due`` claims the week in the database before it
-sends, so several workers checking at once still send one email.
+in each web worker that checks every few minutes whether a report is due by
+the schedule set in the admin. ``send_report_if_due`` claims the period in the
+database before it sends, so several workers checking at once send one email.
 
 The thread only runs while the app does. On a plan that unloads idle sites,
 switch on *Always On* (App Service > Configuration > General settings), or a
-quiet Monday morning delays the report until the next visit.
+quiet morning delays the report until the next visit.
 """
 
 import logging
@@ -22,7 +22,7 @@ from django.conf import settings
 logger = logging.getLogger(__name__)
 
 #: Seconds between checks. Each check is one small query when nothing is due.
-CHECK_INTERVAL = 10 * 60
+CHECK_INTERVAL = 5 * 60
 
 _started = False
 _lock = threading.Lock()
@@ -43,13 +43,13 @@ def check_once():
     """One scheduler tick: send whatever is due, never raise."""
     from django.db import close_old_connections
 
-    from .weekly_report import send_weekly_report_if_due
+    from .weekly_report import send_report_if_due
 
     close_old_connections()
     try:
-        send_weekly_report_if_due()
+        send_report_if_due()
     except Exception:
-        logger.exception('Weekly report check failed.')
+        logger.exception('Report schedule check failed.')
     finally:
         close_old_connections()
 
@@ -72,5 +72,5 @@ def start_scheduler(environ=None) -> bool:
             return False
         _started = True
     threading.Thread(target=_run, name='weekly-report-scheduler', daemon=True).start()
-    logger.info('Weekly report scheduler started.')
+    logger.info('Report scheduler started.')
     return True

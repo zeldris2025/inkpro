@@ -1,7 +1,8 @@
 """InkPro domain models: service catalogue, quoting, and the finance register."""
 
+import calendar
 import secrets
-from datetime import timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from django.conf import settings
@@ -40,6 +41,20 @@ def id_document_path(instance, filename):
     from pathlib import Path
 
     return f'id-documents/{secrets.token_hex(16)}{Path(filename).suffix.lower()}'
+
+
+def _add_months(day, months):
+    """*day* moved by *months*, clamped to the end of a shorter month (31 Jan + 1 -> 28 Feb)."""
+    year, month = divmod(day.month - 1 + months, 12)
+    year += day.year
+    month += 1
+    return date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
+
+
+def _next_monday():
+    """Default first send for the report schedule: the coming Monday."""
+    today = timezone.localdate()
+    return today + timedelta(days=(7 - today.weekday()) % 7 or 7)
 
 
 class ServiceCategory(models.Model):
@@ -1011,7 +1026,7 @@ class EmailTemplate(models.Model):
         (STAFF_QUOTE_APPROVED, 'Staff — your quote was approved'),
         (PAYMENT_REMINDER, 'Customer — payment reminder'),
         (STAFF_OVERDUE_DIGEST, 'Staff — daily overdue invoices summary'),
-        (WEEKLY_REPORT, 'Managers — weekly report'),
+        (WEEKLY_REPORT, 'Managers — scheduled report'),
     ]
 
     key = models.CharField(max_length=40, choices=KEY_CHOICES, unique=True)
@@ -1053,17 +1068,137 @@ class ReportRecipient(models.Model):
         return f'{self.name} <{self.email}>' if self.name else self.email
 
 
+class ReportSchedule(models.Model):
+    """When the management report goes out: one row, edited in the admin.
+
+    The report is sent at ``send_time`` (Apia time) on ``start_date`` and then
+    every day, week, fortnight or month after it. Each send covers the period
+    since the previous one: a weekly report sent on a Monday covers Monday to
+    Sunday just gone, a monthly one sent on the 1st covers the month before.
+    """
+
+    DAILY = 'DAILY'
+    WEEKLY = 'WEEKLY'
+    FORTNIGHTLY = 'FORTNIGHTLY'
+    MONTHLY = 'MONTHLY'
+    REPEAT_CHOICES = [
+        (DAILY, 'Every day'),
+        (WEEKLY, 'Every week'),
+        (FORTNIGHTLY, 'Every two weeks'),
+        (MONTHLY, 'Every month'),
+    ]
+    #: Days between sends, for the repeats that are a fixed number of days.
+    REPEAT_DAYS = {DAILY: 1, WEEKLY: 7, FORTNIGHTLY: 14}
+    #: (adjective, noun) for the report's wording: "Monthly", "vs previous month".
+    WORDS = {
+        DAILY: ('daily', 'day'),
+        WEEKLY: ('weekly', 'week'),
+        FORTNIGHTLY: ('fortnightly', 'fortnight'),
+        MONTHLY: ('monthly', 'month'),
+    }
+    #: A send is still made this long after its time (the site was down, say),
+    #: but no later, so a schedule saved with a past date does not fire at once.
+    GRACE = timedelta(days=1)
+
+    is_enabled = models.BooleanField(
+        'send the report', default=True,
+        help_text='Untick to stop sending the report. Recipients are kept.',
+    )
+    repeat = models.CharField(max_length=20, choices=REPEAT_CHOICES, default=WEEKLY)
+    start_date = models.DateField(
+        default=_next_monday,
+        help_text='The first send. Later sends follow from it: a weekly report started on a '
+        'Monday goes every Monday; a monthly one started on the 1st goes on the 1st.',
+    )
+    send_time = models.TimeField(default=time(7, 0), help_text='Apia time.')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'report schedule'
+        verbose_name_plural = 'report schedule'
+
+    def __str__(self):
+        if not self.is_enabled:
+            return 'Report schedule (off)'
+        return f'{self.get_repeat_display()} at {self.send_time:%H:%M}, from {self.start_date:%d %b %Y}'
+
+    @classmethod
+    def load(cls):
+        """The one schedule, created with the defaults the first time it is asked for."""
+        schedule, _ = cls.objects.get_or_create(pk=1)
+        return schedule
+
+    @property
+    def adjective(self):
+        return self.WORDS[self.repeat][0]
+
+    @property
+    def noun(self):
+        return self.WORDS[self.repeat][1]
+
+    # -- the date arithmetic -------------------------------------------------
+    def occurrence(self, index):
+        """Date of send number *index* (0 is the first; negative goes back before it)."""
+        if self.repeat == self.MONTHLY:
+            return _add_months(self.start_date, index)
+        return self.start_date + timedelta(days=self.REPEAT_DAYS[self.repeat] * index)
+
+    def send_at(self, index):
+        """Aware datetime of send number *index*."""
+        return timezone.make_aware(datetime.combine(self.occurrence(index), self.send_time))
+
+    def period(self, index):
+        """(first day, day after the last) covered by send number *index*."""
+        return self.occurrence(index - 1), self.occurrence(index)
+
+    def latest_index(self, now=None):
+        """Index of the most recent send time at or before *now* (may be negative)."""
+        now = now or timezone.now()
+        local = timezone.localtime(now).date()
+        if self.repeat == self.MONTHLY:
+            index = (local.year - self.start_date.year) * 12 + local.month - self.start_date.month
+        else:
+            index = (local - self.start_date).days // self.REPEAT_DAYS[self.repeat]
+        while self.send_at(index) > now:
+            index -= 1
+        while self.send_at(index + 1) <= now:
+            index += 1
+        return index
+
+    def due_index(self, now=None):
+        """The send that is due at *now*, or None.
+
+        Due from its send time until ``GRACE`` later, if the schedule is on and
+        its first send has come round.
+        """
+        now = now or timezone.now()
+        if not self.is_enabled:
+            return None
+        index = self.latest_index(now)
+        if index < 0 or now - self.send_at(index) > self.GRACE:
+            return None
+        return index
+
+    def next_send(self, now=None):
+        """When the next report goes out, or None if the schedule is off."""
+        if not self.is_enabled:
+            return None
+        now = now or timezone.now()
+        return self.send_at(max(self.latest_index(now) + 1, 0))
+
+
 class WeeklyReport(models.Model):
-    """One week's report: claimed before sending, so it goes out exactly once.
+    """One scheduled report: claimed before sending, so it goes out exactly once.
 
     Every web worker runs the scheduler, and Celery beat may too. Whoever
-    creates or reclaims this row for a week is the one that sends it.
+    creates or reclaims this row for a period is the one that sends it.
     """
 
     #: Failed sends are retried this many times in all before giving up.
     MAX_ATTEMPTS = 3
 
-    week_start = models.DateField(unique=True, help_text='First day of the reported week.')
+    period_start = models.DateField(help_text='First day the report covers.')
+    period_end = models.DateField(help_text='Day after the last day the report covers.')
     attempts = models.PositiveIntegerField(default=0)
     claimed_at = models.DateTimeField(null=True, blank=True)
     sent_at = models.DateTimeField(null=True, blank=True)
@@ -1071,8 +1206,15 @@ class WeeklyReport(models.Model):
     error = models.TextField(blank=True, help_text='Why the last attempt failed, if it did.')
 
     class Meta:
-        ordering = ['-week_start']
-        verbose_name = 'weekly report'
+        ordering = ['-period_start']
+        verbose_name = 'report sent'
+        verbose_name_plural = 'report history'
+        constraints = [
+            models.UniqueConstraint(fields=['period_start', 'period_end'], name='one_report_per_period'),
+        ]
 
     def __str__(self):
-        return f'Week of {self.week_start:%d %b %Y}'
+        last = self.period_end - timedelta(days=1)
+        if last == self.period_start:
+            return f'{self.period_start:%d %b %Y}'
+        return f'{self.period_start:%d %b} – {last:%d %b %Y}'
