@@ -3910,7 +3910,11 @@ class WeeklyReportTests(TestCase):
                 self.assertEqual(attachment['Content-ID'], '<weekly-report>')
         self.assertTrue(files['inkpro-weekly-report-2026-11-30.pdf'].startswith(b'%PDF'))
         self.assertTrue(files['inkpro-weekly-report-2026-11-30.png'].startswith(b'\x89PNG'))
-        self.assertIn('cid:weekly-report', message.alternatives[0][0])
+        html = message.alternatives[0][0]
+        self.assertIn('cid:weekly-report', html)
+        # A wider email than the others, so the report image is readable inline.
+        self.assertIn('max-width:820px', html)
+        self.assertIn('width="772"', html)
 
         row = WeeklyReport.objects.get()
         self.assertIsNotNone(row.sent_at)
@@ -3976,6 +3980,15 @@ class WeeklyReportTests(TestCase):
         self.assertEqual(sum(amount for _, amount, _ in report.ageing), Decimal('500'))
         pdf, png = render(report)
         self.assertTrue(pdf.startswith(b'%PDF') and png.startswith(b'\x89PNG'))
+        # Drawn in the font ReportLab ships, not whatever the host has.
+        self.assertIn(b'BitstreamVeraSans-Bold', pdf)
+
+    def test_other_emails_keep_their_width(self):
+        from main.emails import send_quote_received
+
+        quote = Quote.objects.create(guest_name='Ana', guest_email='ana@example.com')
+        send_quote_received(quote)
+        self.assertIn('max-width:600px', mail.outbox[0].alternatives[0][0])
 
     def test_schedule_admin_opens_the_one_schedule(self):
         admin_user = User.objects.create_superuser('owner', 'owner@example.com', 'pw')

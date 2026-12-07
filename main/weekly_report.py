@@ -45,6 +45,9 @@ CLAIM_TIMEOUT = timedelta(minutes=30)
 
 #: Content-ID the email body uses to show the report image inline.
 IMAGE_CID = 'weekly-report'
+#: The report email is wider than the others (600px), so the report image,
+#: which is the whole point of it, is big enough to read without opening it.
+EMAIL_WIDTH = 820
 
 # -- colours -------------------------------------------------------------------
 # Brand colours dress the header only. The charts use the reference data-viz
@@ -243,13 +246,29 @@ def build_report(schedule, index):
 # == layout ===================================================================
 
 def _font_files():
-    """(regular, bold) TrueType paths matching the PDF's fonts, or None."""
-    from .pdf_reportlab import FONT_CANDIDATES
+    """(regular, bold) TrueType paths for the report: Bitstream Vera.
 
-    for regular, bold in FONT_CANDIDATES:
-        if pathlib.Path(regular).is_file() and pathlib.Path(bold).is_file():
-            return regular, bold
-    return None
+    ReportLab ships Vera, so it is on every host that can draw the report at
+    all, with the same metrics everywhere. Relying on system fonts did not
+    work: App Service has none of the usual ones, and Pillow's built-in
+    fallback has no bold and no en dash or minus sign.
+    """
+    import reportlab
+
+    folder = pathlib.Path(reportlab.__file__).parent / 'fonts'
+    return str(folder / 'Vera.ttf'), str(folder / 'VeraBd.ttf')
+
+
+def _pdf_fonts():
+    """Register Vera with ReportLab once; returns the (regular, bold) names."""
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    if 'ReportSans' not in pdfmetrics.getRegisteredFontNames():
+        regular, bold = _font_files()
+        pdfmetrics.registerFont(TTFont('ReportSans', regular))
+        pdfmetrics.registerFont(TTFont('ReportSans-Bold', bold))
+    return 'ReportSans', 'ReportSans-Bold'
 
 
 def _logo_on_dark():
@@ -268,9 +287,7 @@ class Page:
     def __init__(self):
         from reportlab.pdfbase import pdfmetrics
 
-        from .pdf_reportlab import _fonts
-
-        self.fonts = dict(zip(('regular', 'bold'), _fonts()))
+        self.fonts = dict(zip(('regular', 'bold'), _pdf_fonts()))
         self._width = pdfmetrics.stringWidth
         self.ops = []
         self.height = PAGE_HEIGHT
@@ -281,9 +298,9 @@ class Page:
     def fit(self, text, weight, size, max_width):
         """*text*, shortened with an ellipsis until it fits *max_width*.
 
-        A little slack is kept, since the PNG's fallback font can run wider.
+        A little slack is kept for the PNG's rounding to whole pixels.
         """
-        max_width *= 0.94
+        max_width *= 0.97
         if self.width_of(text, weight, size) <= max_width:
             return text
         while text and self.width_of(text + '…', weight, size) > max_width:
@@ -399,8 +416,11 @@ def _tiles(page, report, top):
         page.text(x + pad, top + 46, value, size=size, weight='bold')
         if delta:
             text, colour = delta
-            page.text(x + pad, top + 61, page.fit(text, 'regular', 7.5, width - 2 * pad),
-                      size=7.5, color=colour)
+            size = 7.5
+            while size > 6.5 and page.width_of(text, 'regular', size) > (width - 2 * pad) * 0.97:
+                size -= 0.25
+            page.text(x + pad, top + 61, page.fit(text, 'regular', size, width - 2 * pad),
+                      size=size, color=colour)
             _sparkline(page, x + pad, top + 70, width - 2 * pad, 18, spark)
         else:
             # Overdue share of what is owed: a thin meter, labelled beside it.
@@ -534,7 +554,7 @@ def _ageing_chart(page, report, x, top, width):
         page.rect(x, y - 7, 8, 8, colour, radius=2)
         page.text(x + 13, y, name, size=8, color=SECONDARY)
         if total:
-            page.text(x + width - 44, y, f'{amount / total:.0%}', size=8, color=SECONDARY, align='right')
+            page.text(x + width - 74, y, f'{amount / total:.0%}', size=8, color=SECONDARY, align='right')
         page.text(x + width, y, _money(amount), size=8, weight='bold', align='right')
         page.line(x, y + 5, x + width, y + 5, GRID, 0.5)
     return y + 5
@@ -554,7 +574,8 @@ def _table(page, x, top, width, title, headings, rows, empty):
         return y + 30
     for first, middle, last in rows:
         y += 19
-        page.text(col_x[0], y, page.fit(first, 'regular', 8.5, width * 0.50), size=8.5)
+        room = col_x[1] - x - page.width_of(middle, 'regular', 8) - 10
+        page.text(col_x[0], y, page.fit(first, 'regular', 8.5, room), size=8.5)
         page.text(col_x[1], y, middle, size=8, color=SECONDARY, align='right')
         page.text(col_x[2], y, last, size=8.5, weight='bold', align='right')
         page.line(x, y + 6, x + width, y + 6, GRID, 0.5)
@@ -707,10 +728,7 @@ def render_png(page, scale=PNG_SCALE) -> bytes:
         key = (weight, size)
         if key not in fonts:
             pixels = round(size * scale)
-            if files:
-                fonts[key] = ImageFont.truetype(files[weight == 'bold'], pixels)
-            else:
-                fonts[key] = ImageFont.load_default(pixels)
+            fonts[key] = ImageFont.truetype(files[weight == 'bold'], pixels)
         return fonts[key]
 
     def px(value):
@@ -795,6 +813,8 @@ def send_report(schedule, index, recipients):
             'report': report,
             'image_cid': IMAGE_CID,
             'dashboard_url': f"{settings.SITE_URL}{reverse('staff_dashboard')}",
+            'email_width': EMAIL_WIDTH,
+            'image_width': EMAIL_WIDTH - 2 * 24,
         },
         attachments=[
             inline,
