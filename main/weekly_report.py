@@ -45,9 +45,9 @@ CLAIM_TIMEOUT = timedelta(minutes=30)
 
 #: Content-ID the email body uses to show the report image inline.
 IMAGE_CID = 'weekly-report'
-#: The report email is wider than the others (600px), so the report image,
+#: The report email is much wider than the others (600px), so the report image,
 #: which is the whole point of it, is big enough to read without opening it.
-EMAIL_WIDTH = 820
+EMAIL_WIDTH = 1080
 
 # -- colours -------------------------------------------------------------------
 # Brand colours dress the header only. The charts use the reference data-viz
@@ -814,7 +814,7 @@ def send_report(schedule, index, recipients):
             'image_cid': IMAGE_CID,
             'dashboard_url': f"{settings.SITE_URL}{reverse('staff_dashboard')}",
             'email_width': EMAIL_WIDTH,
-            'image_width': EMAIL_WIDTH - 2 * 24,
+            'image_width': EMAIL_WIDTH - 2 * 20,
         },
         attachments=[
             inline,

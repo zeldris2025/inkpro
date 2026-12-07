@@ -200,6 +200,38 @@ class ReportScheduleAdmin(admin.ModelAdmin):
         schedule = ReportSchedule.load()
         return redirect(reverse('admin:main_reportschedule_change', args=[schedule.pk]))
 
+    def response_change(self, request, obj):
+        if '_send_now' not in request.POST:
+            return super().response_change(request, obj)
+        from django.http import HttpResponseRedirect
+
+        from .weekly_report import active_recipients, period_label, send_report
+
+        here = HttpResponseRedirect(request.path)
+        recipients = active_recipients()
+        if not recipients:
+            self.message_user(
+                request,
+                'Schedule saved, but the report was not sent: add an active recipient under '
+                'Report recipients first.',
+                messages.WARNING,
+            )
+            return here
+        index = obj.latest_index()
+        try:
+            send_report(obj, index, recipients)
+        except Exception as exc:
+            self.message_user(
+                request, f'Schedule saved, but the report could not be sent: {exc}', messages.ERROR
+            )
+            return here
+        self.message_user(
+            request,
+            f'Schedule saved. Report for {period_label(*obj.period(index))} sent to '
+            f'{", ".join(recipients)}.',
+        )
+        return here
+
     @admin.display(description='Next report goes out')
     def next_send(self, obj):
         when = obj.next_send() if obj and obj.pk else None

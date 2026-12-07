@@ -3913,8 +3913,8 @@ class WeeklyReportTests(TestCase):
         html = message.alternatives[0][0]
         self.assertIn('cid:weekly-report', html)
         # A wider email than the others, so the report image is readable inline.
-        self.assertIn('max-width:820px', html)
-        self.assertIn('width="772"', html)
+        self.assertIn('max-width:1080px', html)
+        self.assertIn('width="1040"', html)
 
         row = WeeklyReport.objects.get()
         self.assertIsNotNone(row.sent_at)
@@ -3997,6 +3997,34 @@ class WeeklyReportTests(TestCase):
         self.assertRedirects(response, reverse('admin:main_reportschedule_change', args=[1]))
         page = self.client.get(reverse('admin:main_reportschedule_change', args=[1]))
         self.assertContains(page, 'Next report goes out')
+        self.assertContains(page, 'Save and send the report now')
+
+    def test_schedule_admin_can_send_the_report_now(self):
+        from main.models import ReportRecipient, ReportSchedule
+
+        mail.outbox = []
+        admin_user = User.objects.create_superuser('owner', 'owner@example.com', 'pw')
+        self.client.force_login(admin_user)
+        schedule = ReportSchedule.load()
+        url = reverse('admin:main_reportschedule_change', args=[schedule.pk])
+        form = {
+            'is_enabled': 'on',
+            'repeat': schedule.repeat,
+            'start_date': schedule.start_date.isoformat(),
+            'send_time': schedule.send_time.strftime('%H:%M'),
+            '_send_now': '1',
+        }
+
+        ReportRecipient.objects.update(is_active=False)
+        response = self.client.post(url, form, follow=True)
+        self.assertContains(response, 'add an active recipient')
+        self.assertEqual(len(mail.outbox), 0)
+
+        ReportRecipient.objects.filter(email='boss@example.com').update(is_active=True)
+        response = self.client.post(url, form, follow=True)
+        self.assertContains(response, 'sent to boss@example.com')
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ['boss@example.com'])
 
     def test_scheduler_runs_on_app_service_unless_celery_beat_does(self):
         from main.scheduler import scheduler_enabled
