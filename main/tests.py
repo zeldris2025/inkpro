@@ -3913,8 +3913,8 @@ class WeeklyReportTests(TestCase):
         html = message.alternatives[0][0]
         self.assertIn('cid:weekly-report', html)
         # A wider email than the others, so the report image is readable inline.
-        self.assertIn('max-width:1080px', html)
-        self.assertIn('width="1040"', html)
+        self.assertIn('max-width:1200px', html)
+        self.assertIn('width="1176"', html)
 
         row = WeeklyReport.objects.get()
         self.assertIsNotNone(row.sent_at)
