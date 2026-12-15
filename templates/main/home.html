@@ -21,77 +21,8 @@ The <noscript>-style fallback below is what everyone else sees.
 </div>
 {% endif %}
 
-<!-- Hero -->
-<section data-hero data-scene="press" class="relative z-10 flex min-h-screen items-center overflow-hidden ink-grid pt-28">
-  <div class="pointer-events-none absolute inset-0">
-    <div data-hero-blob data-parallax="0.5" class="absolute -left-24 top-24 h-80 w-80 rounded-full bg-ink-cyan/20 blur-3xl"></div>
-    <div data-hero-blob data-parallax="0.8" class="absolute right-0 top-1/3 h-96 w-96 rounded-full bg-ink-magenta/20 blur-3xl"></div>
-    <div data-hero-blob data-parallax="0.3" class="absolute bottom-0 left-1/3 h-72 w-72 rounded-full bg-ink-yellow/20 blur-3xl"></div>
-    <div class="absolute inset-0 halftone opacity-40"></div>
-  </div>
-
-  <div class="relative mx-auto w-full max-w-7xl px-4 py-20 sm:px-6">
-    <div class="grid items-center gap-12 lg:grid-cols-2">
-      <div>
-        <div data-hero-fade class="mb-6 inline-flex items-center gap-2 rounded-full border border-ink-yellow/30 bg-ink-yellow/10 px-4 py-1.5 text-xs font-bold uppercase tracking-widest text-ink-yellow">
-          <span class="relative flex h-2 w-2"><span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-ink-yellow opacity-75"></span><span class="relative inline-flex h-2 w-2 rounded-full bg-ink-yellow"></span></span>
-          Same-day printing available
-        </div>
-
-        <h1 class="font-display text-5xl leading-[0.95] tracking-tight sm:text-7xl xl:text-8xl">
-          <span class="block overflow-hidden"><span data-hero-line class="block">THINK INK.</span></span>
-          <span class="block overflow-hidden"><span data-hero-line class="block text-ink-yellow">THINK PRO.</span></span>
-        </h1>
-
-        {% if LAUNCH_PROMO_ENABLED %}
-        <div data-hero-fade class="mt-7 max-w-lg rounded-xl">
-          {% include "main/partials/_marquee.html" %}
-        </div>
-        {% endif %}
-
-        <p data-hero-fade class="mt-7 max-w-lg text-lg leading-relaxed text-white/70">
-          Banners, stickers, vehicle graphics, canvas prints and custom branded merch.
-          Priced up front, printed properly, turned around fast.
-        </p>
-
-        <div data-hero-fade class="mt-9 flex flex-wrap items-center gap-4">
-          <a href="{% url 'quote_builder' %}" class="ink-btn text-base">
-            Build your quote
-            <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 7l5 5-5 5M6 12h12"/></svg>
-          </a>
-          <a href="{% url 'services' %}" class="ink-btn-ghost">See what we print</a>
-        </div>
-
-        <p data-hero-fade class="mt-6 text-sm text-white/40">Instant pricing from our live rate card — no waiting on a callback.</p>
-      </div>
-
-      <!-- Floating product tiles -->
-      <div data-hero-fade class="relative hidden lg:block">
-        <div class="grid grid-cols-2 gap-4">
-          {% for category in categories|slice:":4" %}
-          <a href="{{ category.get_absolute_url }}" data-parallax="{{ forloop.counter0|add:2 }}"
-             class="ink-card group relative flex aspect-square flex-col justify-end overflow-hidden p-6 {% cycle '' 'mt-8' %}">
-            {% if category.card_image %}
-            <img src="{{ category.card_image.url }}" alt="" loading="lazy"
-                 class="absolute inset-0 h-full w-full object-cover opacity-85 transition duration-500 group-hover:scale-105 group-hover:opacity-100">
-            {# Scrim only where the label sits, so the photo stays bright but the text keeps contrast. #}
-            <div class="absolute inset-0 bg-gradient-to-t from-black via-black/35 to-black/5"></div>
-            {% endif %}
-            <div class="relative">
-              <div class="font-display text-lg leading-tight">{{ category.name }}</div>
-              {% if category.price_from %}<div class="mt-1 text-sm font-semibold text-ink-yellow tabular">from ${{ category.price_from|floatformat:0|intcomma }}</div>{% endif %}
-            </div>
-          </a>
-          {% endfor %}
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <div class="absolute inset-x-0 bottom-8 flex justify-center">
-    <svg class="h-6 w-6 animate-bounce text-white/30" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" d="M19 14l-7 7m0 0l-7-7m7 7V3"/></svg>
-  </div>
-</section>
+<!-- Hero: the 3D showroom (inkpro3d package) -->
+{% include "inkpro3d/_hero.html" %}
 
 <!-- Stats -->
 <section class="relative z-10 border-y border-white/10 bg-white/[0.03]">
@@ -308,6 +239,10 @@ there is nothing to look at, so it is gated alongside the layer.{% endcomment %}
 {% endblock %}
 
 {% block head_extra %}
+{# The 3D showroom hero (inkpro3d): its display face, its styles, and the class its reveal styles key off. #}
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;700&display=swap">
+<link rel="stylesheet" href="{% static 'inkpro3d/inkpro3d.css' %}">
+<script>document.documentElement.classList.add('js')</script>
 {% comment %}One copy of three.js for the page: the showcase's addons import the
 bare "three", and the hero layer's full URL resolves to the same module.{% endcomment %}
 <script type="importmap">
@@ -320,6 +255,14 @@ bare "three", and the hero layer's full URL resolves to the same module.{% endco
 {% endblock %}
 
 {% block scripts %}
+{% comment %}The showroom hero's canvas and scripts, in this order. three.js is
+pinned to r128 (as a global): inkpro3d.js depends on that version. The service
+cards' 3D (showcase3d.js) imports its own, newer three.js as a module.{% endcomment %}
+<canvas id="gl" aria-hidden="true"></canvas>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/environments/RoomEnvironment.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/geometries/RoundedBoxGeometry.js"></script>
+<script src="{% static 'inkpro3d/inkpro3d.js' %}"></script>
 {{ showcase_config }}
 <script>window.SHOWCASE_MODULE = "{% static 'js/showcase3d.js' %}";</script>
 {% if ENABLE_3D_HERO %}

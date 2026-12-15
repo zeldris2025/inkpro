@@ -1,0 +1,126 @@
+/* InkPro 3D homepage styles: the showroom hero.
+
+   From the inkpro3d package (inkpro3d.css), scoped under .ink3d so it cannot
+   restyle the rest of the site: the original set body, header, footer, h1-h3,
+   .btn and .wrap globally. Rules for the package's own header, footer and
+   scroll-progress bar are left out (the site's header and footer are used),
+   as is html{scroll-behavior:smooth}, which fights Lenis. Otherwise the rules
+   are the package's, unchanged; the few site-specific adjustments are at the
+   end, marked. Regenerate by re-scoping a new package stylesheet rather than
+   editing the rules above that marker. */
+.ink3d{color-scheme:dark;--bg:#050d12;--bg2:#0a1820;--ink:#e8f1f0;--mute:#93a9ac;--line:rgba(127,224,214,.16);--glass:rgba(255,255,255,.035);--coral:#ff5a36;--mint:#7fe0d6;--sun:#ffc93c;--d:Unbounded,'Arial Black',system-ui,sans-serif}
+.ink3d,.ink3d *{box-sizing:border-box;min-width:0;margin:0}
+.ink3d{background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,-apple-system,'Segoe UI',sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
+.ink3d::before{content:"";position:fixed;inset:0;z-index:-1;background:linear-gradient(var(--line) 1px,transparent 1px) 0 0/64px 64px,linear-gradient(90deg,var(--line) 1px,transparent 1px) 0 0/64px 64px;mask:radial-gradient(ellipse at 50% 0,#000 10%,transparent 70%);opacity:.5}
+.ink3d a{color:inherit}
+.ink3d h1,.ink3d h2,.ink3d h3{font-family:var(--d);font-weight:700;line-height:1.05;letter-spacing:-.01em}
+.ink3d .wrap{max-width:1240px;margin:0 auto;padding:0 clamp(16px,4vw,40px)}
+.ink3d .btn{display:inline-flex;align-items:center;gap:10px;min-height:48px;padding:0 22px;border-radius:999px;font-weight:600;text-decoration:none;border:1px solid var(--line);background:var(--glass);transition:transform .2s,background .2s,box-shadow .2s}
+.ink3d .btn:hover{transform:translateY(-2px);background:rgba(255,255,255,.07)}
+.ink3d .btn.hot{background:var(--coral);border-color:var(--coral);color:#fff;box-shadow:0 10px 40px -10px rgba(255,90,54,.7)}
+.ink3d .btn:focus-visible,.ink3d button:focus-visible,.ink3d input:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
+html.js .ink3d .rv{opacity:0;transform:translateY(28px);transition:opacity .9s,transform .9s cubic-bezier(.2,.7,.2,1)}
+html.js .ink3d .rv.in{opacity:1;transform:none}
+#gl{position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:5}
+@media (prefers-reduced-motion:reduce){
+.ink3d,.ink3d *,.ink3d *::before,.ink3d *::after{animation:none!important;transition:none!important}
+}
+.ink3d .pills{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:30px}
+.ink3d .pills span{font-size:13px;padding:7px 12px;border:1px solid var(--line);border-radius:999px;background:var(--glass);display:flex;gap:8px;align-items:center}
+.ink3d .pills span::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--mint);box-shadow:0 0 10px var(--mint);animation:pulse 2s infinite}
+@keyframes pulse{50%{opacity:.3}}
+.ink3d .ctas{display:flex;flex-wrap:wrap;gap:12px}
+.ink3d [hidden]{display:none!important}
+.ink3d .hb{position:relative;height:calc(100vh - 68px);min-height:620px}
+.ink3d .hb .stage{position:absolute;inset:14px;border-radius:32px}
+.ink3d .hb-copy{position:absolute;left:0;right:0;bottom:44px;display:flex;justify-content:space-between;align-items:flex-end;gap:20px;pointer-events:none;z-index:6}
+.ink3d .hb-panel{pointer-events:auto;max-width:540px;padding:30px;border-radius:26px;background:rgba(5,13,18,.55);backdrop-filter:blur(18px);border:1px solid var(--line)}
+.ink3d .hb-panel h1{font-size:clamp(40px,5.4vw,74px)}
+.ink3d .hb-panel p{color:var(--mute);margin:16px 0 24px;font-size:17px}
+.ink3d .hb-side{pointer-events:auto;text-align:right}
+.ink3d .hb-prod span{display:block;font-family:var(--d);font-size:clamp(20px,2.2vw,28px)}
+.ink3d .hb-prod b{display:block;color:var(--mint);font-weight:500;margin-top:4px}
+.ink3d .dots{display:flex;gap:4px;justify-content:flex-end;margin-top:14px}
+.ink3d .dots button{width:44px;height:44px;border:0;background:none;cursor:pointer;display:grid;place-items:center}
+.ink3d .dots button::after{content:"";width:34px;height:4px;border-radius:4px;background:rgba(255,255,255,.2);transition:background .3s}
+.ink3d .dots button[aria-pressed=true]::after{background:var(--coral)}
+@media(max-width:760px){
+.ink3d .hb{height:auto;min-height:calc(100vh - 68px)}
+.ink3d .hb .stage{inset:10px 10px auto;height:52vh}
+.ink3d .hb-copy{position:relative;bottom:auto;padding-top:calc(52vh + 24px);flex-direction:column;align-items:stretch}
+.ink3d .hb-side{text-align:left}
+.ink3d .dots{justify-content:flex-start}
+}
+.ink3d .hc-cta p{color:var(--mute);max-width:46ch;font-size:17px}
+.ink3d .stage{position:relative;border-radius:28px;border:1px solid var(--line);background:radial-gradient(ellipse at 50% 85%,rgba(127,224,214,.14),transparent 60%),radial-gradient(circle at 80% 10%,rgba(255,90,54,.12),transparent 45%),linear-gradient(180deg,var(--bg2),var(--bg));overflow:hidden;cursor:grab;touch-action:pan-y;isolation:isolate}
+.ink3d .stage:active{cursor:grabbing}
+.ink3d .stage::before{content:"";position:absolute;inset:14px;border-radius:18px;pointer-events:none;background:linear-gradient(var(--mint),var(--mint)) 0 0/22px 1px,linear-gradient(var(--mint),var(--mint)) 0 0/1px 22px,linear-gradient(var(--mint),var(--mint)) 100% 0/22px 1px,linear-gradient(var(--mint),var(--mint)) 100% 0/1px 22px,linear-gradient(var(--mint),var(--mint)) 0 100%/22px 1px,linear-gradient(var(--mint),var(--mint)) 0 100%/1px 22px,linear-gradient(var(--mint),var(--mint)) 100% 100%/22px 1px,linear-gradient(var(--mint),var(--mint)) 100% 100%/1px 22px;background-repeat:no-repeat;opacity:.6}
+.ink3d .stage::after{content:"";position:absolute;left:0;right:0;top:-30%;height:30%;background:linear-gradient(180deg,transparent,rgba(127,224,214,.07),transparent);animation:scan 6s linear infinite;pointer-events:none}
+@keyframes scan{to{top:110%}}
+.ink3d .hint{position:absolute;left:28px;bottom:24px;font-size:13px;color:var(--mute);display:flex;gap:8px;align-items:center;transition:opacity .5s}
+.ink3d .hint::before{content:"⟲";color:var(--mint);font-size:16px}
+.ink3d .stage.used .hint{opacity:0}
+.ink3d .tag{position:absolute;right:28px;top:26px;font-size:13px;padding:6px 12px;border-radius:999px;background:rgba(255,90,54,.14);border:1px solid rgba(255,90,54,.4);color:#ffb4a3}
+.ink3d .idx{display:flex;flex-wrap:wrap;gap:10px;padding:8px 0 56px}
+.ink3d .idx a{display:flex;align-items:center;gap:10px;min-height:46px;padding:0 18px;border:1px solid var(--line);border-radius:14px;background:var(--glass);text-decoration:none;font-weight:500;transition:border-color .2s,transform .2s}
+.ink3d .idx a:hover{border-color:var(--mint);transform:translateY(-2px)}
+.ink3d .idx b{color:var(--mint);font-weight:500}
+.ink3d .idx-h{font-size:clamp(28px,3.4vw,44px);padding-top:56px;margin-bottom:22px}
+.ink3d .svc{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(20px,4vw,56px);align-items:center;padding-block:clamp(48px,9vh,100px);border-top:1px solid var(--line)}
+.ink3d .svc.flip{grid-template-columns:minmax(0,7fr) minmax(0,5fr)}
+.ink3d .svc.flip .copy{order:2}
+.ink3d .svc .stage{height:min(70vh,600px)}
+.ink3d .kind{font-size:14px;color:var(--mint);margin-bottom:12px;display:block}
+.ink3d .svc h2{font-size:clamp(32px,4vw,52px)}
+.ink3d .svc p{color:var(--mute);font-size:17px;max-width:44ch;margin:16px 0 22px}
+.ink3d .price{font-family:var(--d);font-size:22px;margin-bottom:26px}
+.ink3d .price small{font-family:Inter,sans-serif;font-size:13px;color:var(--mute);font-weight:400;margin-left:6px}
+.ink3d .opt{margin-bottom:20px}
+.ink3d .opt>span{display:block;font-size:13px;color:var(--mute);margin-bottom:10px}
+.ink3d .row{display:flex;flex-wrap:wrap;gap:10px}
+.ink3d .sw{width:44px;height:44px;border-radius:50%;border:1px solid rgba(255,255,255,.25);background:var(--c);cursor:pointer;transition:transform .2s,box-shadow .2s}
+.ink3d .sw[aria-pressed=true]{box-shadow:0 0 0 3px var(--bg),0 0 0 5px var(--mint);transform:scale(1.06)}
+.ink3d .seg{min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--line);background:var(--glass);color:var(--ink);font:500 14px Inter,sans-serif;cursor:pointer;transition:border-color .2s,background .2s}
+.ink3d .seg[aria-pressed=true]{border-color:var(--mint);background:rgba(127,224,214,.12)}
+.ink3d .fld{min-height:46px;border-radius:12px;border:1px solid var(--line);background:rgba(0,0,0,.25);color:var(--ink);font:16px Inter,sans-serif;padding:0 14px;width:100%}
+.ink3d .inrow{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,1fr);gap:10px;max-width:380px}
+.ink3d .file{position:relative;overflow:hidden}
+.ink3d .file input{position:absolute;inset:0;opacity:0;cursor:pointer}
+@media(max-width:860px){
+.ink3d .svc,.ink3d .svc.flip{grid-template-columns:minmax(0,1fr)}
+.ink3d .svc.flip .copy{order:0}
+.ink3d .svc .stage{height:56vh}
+}
+.ink3d #process{padding-block:clamp(56px,10vh,110px);border-top:1px solid var(--line)}
+.ink3d #process h2{font-size:clamp(30px,3.6vw,48px);margin-bottom:34px}
+.ink3d .steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;counter-reset:s}
+.ink3d .steps div{padding:26px;border:1px solid var(--line);border-radius:22px;background:var(--glass);position:relative;overflow:hidden}
+.ink3d .steps div::before{counter-increment:s;content:counter(s);font-family:var(--d);font-size:15px;width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:rgba(127,224,214,.12);color:var(--mint);margin-bottom:18px}
+.ink3d .steps h3{font-size:20px;margin-bottom:8px}
+.ink3d .steps p{color:var(--mute)}
+.ink3d .steps div::after{content:"";position:absolute;left:0;bottom:0;height:2px;width:100%;background:linear-gradient(90deg,var(--coral),var(--sun));transform:scaleX(0);transform-origin:0;transition:transform 1.2s .3s}
+.ink3d .steps .in::after{transform:scaleX(1)}
+@media(max-width:760px){
+.ink3d .steps{grid-template-columns:minmax(0,1fr)}
+}
+.ink3d #quote{margin:0 auto clamp(56px,10vh,100px)}
+.ink3d .cta{border-radius:32px;padding:clamp(32px,6vw,72px);background:radial-gradient(circle at 85% 20%,rgba(255,201,60,.35),transparent 40%),linear-gradient(120deg,#ff5a36,#d63a1c);color:#fff;display:flex;flex-wrap:wrap;gap:24px;align-items:center;justify-content:space-between;box-shadow:0 40px 120px -40px rgba(255,90,54,.6)}
+.ink3d .cta h2{font-size:clamp(30px,4vw,54px);max-width:16ch}
+.ink3d .cta p{opacity:.9;margin-top:12px}
+.ink3d .cta .btn{background:#fff;color:#14161a;border-color:#fff}
+
+/* --- Site integration (not from the package) ---------------------------- */
+/* The background grid stays behind the hero instead of the whole page. */
+.ink3d{position:relative}
+.ink3d::before{position:absolute}
+/* The site header is fixed and sits over the top of the hero, where the
+   package's was sticky and took up its own 68px. */
+.ink3d .hb{height:100vh;min-height:680px}
+.ink3d .hb .stage{inset:6.75rem 14px 14px}
+@media(max-width:760px){
+.ink3d .hb{height:auto;min-height:100vh;padding-bottom:28px}
+.ink3d .hb .stage{inset:5.75rem 10px auto}
+.ink3d .hb-copy{padding-top:calc(52vh + 5.75rem + 24px)}
+}
+/* The launch-offer marquee, when it is on, sits under the heading. */
+.ink3d .hb-panel .ink-marquee{margin:18px 0 0}

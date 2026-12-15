@@ -1,0 +1,26 @@
+{% comment %}
+The 3D showroom hero, from the inkpro3d package (its home.html, hero section).
+A 3D t-shirt, van and pull-up banner take turns about every six seconds,
+drawn by static/inkpro3d/inkpro3d.js on the #gl canvas at the end of the page.
+
+Changes from the package: the quote links point at the quote builder; the
+three prices come from the rate card (hero_prices, from the home view); the
+launch-offer marquee sits under the heading when it is switched on; data-scene
+keeps the optional scroll-driven layer (ENABLE_3D_HERO) working. Styles are
+scoped under .ink3d (static/inkpro3d/inkpro3d.css).
+{% endcomment %}
+<div class="ink3d">
+<section class="hb" id="top" data-scene="press">
+  <div class="stage" data-view="heroB"><span class="hint" style="top:28px;bottom:auto">Drag to spin</span></div>
+  <div class="hb-copy wrap">
+    <div class="hb-panel">
+      <div class="pills"><span>Same-day printing available</span></div>
+      <h1>Think ink.<br>Think pro.</h1>
+      {% if LAUNCH_PROMO_ENABLED %}{% include "main/partials/_marquee.html" %}{% endif %}
+      <p>Tees, vehicle decals, banners, stickers and canvas, printed in Samoa. Every product is live in 3D.</p>
+      <div class="ctas"><a class="btn hot" href="#services">Explore in 3D</a><a class="btn" href="{% url 'quote_builder' %}">Build your quote</a></div>
+    </div>
+    <div class="hb-side"><div class="hb-prod"><span id="hb-n">Custom tees</span><b id="hb-p">{{ hero_prices.0 }}</b></div><div class="dots" id="hb-dots" data-prices="{{ hero_prices_json }}"></div></div>
+  </div>
+</section>
+</div>

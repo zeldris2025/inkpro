@@ -1623,6 +1623,56 @@ class ServiceShowcaseTests(TestCase):
         self.assertContains(response, 'window.SHOWCASE_MODULE')
 
 
+class ShowroomHeroTests(TestCase):
+    """The 3D showroom hero from the inkpro3d package."""
+
+    def setUp(self):
+        for slug, price in (('heat-press', '5'), ('vehicle-decals', '20'), ('pull-up-banners', '450')):
+            category = ServiceCategory.objects.create(name=slug, slug=slug)
+            PricingRule.objects.create(category=category, name='Standard', base_price=price)
+
+    def test_the_hero_and_its_scripts_are_on_the_homepage(self):
+        response = self.client.get(reverse('home'))
+        self.assertContains(response, 'data-view="heroB"')
+        self.assertContains(response, '<canvas id="gl"')
+        self.assertContains(response, 'inkpro3d/inkpro3d.css')
+        self.assertContains(response, 'inkpro3d/inkpro3d.js')
+        # three.js stays on r128: inkpro3d.js is written against it.
+        self.assertContains(response, 'three.js/r128/three.min.js')
+
+    def test_its_quote_link_is_the_quote_builder(self):
+        body = self.client.get(reverse('home')).content.decode()
+        hero = body[body.index('class="hb"'):body.index('<!-- Stats -->')]
+        self.assertIn(f'href="{reverse("quote_builder")}"', hero)
+        self.assertNotIn('data-quote-link', body)
+        self.assertNotIn('href="https://inkprosamoa.com', body)
+
+    def test_its_prices_come_from_the_rate_card(self):
+        response = self.client.get(reverse('home'))
+        self.assertContains(response, 'data-prices="[&quot;From $5&quot;, &quot;From $20&quot;, &quot;From $450&quot;]"')
+        PricingRule.objects.filter(category__slug='vehicle-decals').update(base_price=Decimal('25.50'))
+        self.assertContains(self.client.get(reverse('home')), 'From $25.50')
+
+    def test_a_missing_product_is_priced_on_quote(self):
+        ServiceCategory.objects.filter(slug='pull-up-banners').update(is_active=False)
+        self.assertContains(self.client.get(reverse('home')), 'Priced on quote')
+
+    def test_the_header_marks_itself_for_the_canvas(self):
+        self.assertContains(self.client.get(reverse('home')), '<header data-ink-header')
+
+    def test_its_styles_cannot_reach_the_rest_of_the_site(self):
+        from django.conf import settings
+
+        css = (settings.STATICFILES_DIRS[0] / 'inkpro3d' / 'inkpro3d.css').read_text(encoding='utf-8')
+        css = re.sub(r'/\*.*?\*/', '', css, flags=re.S)
+        css = re.sub(r'@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}', '', css)
+        selectors = []
+        for prelude in re.findall(r'([^{}]+)\{[^{}]*\}', css):
+            selectors += [s.strip() for s in prelude.split(',') if s.strip()]
+        loose = [s for s in selectors if not s.startswith(('.ink3d', 'html.js .ink3d', '#gl', '@'))]
+        self.assertEqual(loose, [])
+
+
 class SmoothScrollTests(TestCase):
     """Lenis eases scrolling on the public site only."""
 
@@ -1891,9 +1941,9 @@ class LaunchPromoMarqueeTests(TestCase):
 
     def test_it_sits_below_the_heading(self):
         body = self.client.get(reverse('home')).content.decode()
-        self.assertLess(body.index('THINK PRO.'), body.index('ink-marquee'))
+        self.assertLess(body.index('Think pro.</h1>'), body.index('ink-marquee'))
         # ...and above the supporting paragraph.
-        self.assertLess(body.index('ink-marquee'), body.index('Banners, stickers'))
+        self.assertLess(body.index('ink-marquee'), body.index('Tees, vehicle decals, banners'))
 
     @override_settings(LAUNCH_PROMO_ENABLED=False)
     def test_it_can_be_retired_without_a_code_change(self):

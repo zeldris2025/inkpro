@@ -58,7 +58,8 @@ When the announcement bar is showing, the fixed header starts just below it
 and rides up with the page until the bar has scrolled away: top = bar height
 minus scroll, never below zero. `bar` is 0 when there is no bar or it has been
 dismissed, which leaves the header exactly where it always was.
-`y` stops
+`data-ink-header` tells the homepage's 3D showroom (inkpro3d.js) where the
+header ends, so it never draws a model underneath it. `y` stops
 updating once the bar is gone, so scrolling the rest of the page does not
 restyle the header on every frame.
 
@@ -66,7 +67,7 @@ No backdrop blur once scrolled: the bar is 95% opaque, so the blur was all
 but invisible, and blurring whatever scrolls beneath it is redone on every
 frame, which made scrolling stutter.
 {% endcomment %}
-<header x-data="{
+<header data-ink-header x-data="{
           open: false,
           scrolled: window.scrollY > 40,
           y: window.scrollY,
