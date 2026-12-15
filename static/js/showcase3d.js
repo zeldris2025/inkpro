@@ -13,6 +13,12 @@
  * Every scene is procedural (shapes, canvas-drawn prints, the InkPro logo)
  * except the car, a glTF built by `manage.py build_car_model`.
  *
+ * The homepage hero (templates/inkpro3d/_hero.html) shows the same scenes,
+ * one service at a time, so a service looks the same at the top of the page
+ * as in its card. The hero's picker (hero.js) says which service is on show;
+ * the hero keeps its own copy of each scene (an object can only be in one
+ * scene), built the first time it is shown, and follows the cards' choices.
+ *
  * The page and this module talk only through window events; see showcase.js.
  */
 
@@ -21,6 +27,9 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+
+// The hero and a card can both load the car: fetch its file once.
+THREE.Cache.enabled = true;
 
 const TAU = Math.PI * 2;
 const DISPLAY_FONT = '"Archivo Black", "Arial Black", sans-serif';
@@ -170,7 +179,9 @@ function teesScene(ctx, service) {
   const spin = new THREE.Group();
   group.add(spin);
   const colours = service.choices.colour || [];
-  const spacing = 0.19;
+  // Spaced and angled so each tee's chest print shows past its neighbour.
+  const spacing = 0.27;
+  const hang = Math.PI / 3.6;
   const width = (colours.length - 1) * spacing;
   const railY = 0.83;
 
@@ -192,37 +203,53 @@ function teesScene(ctx, service) {
   floor.position.y = railY - 1.95;
   spin.add(floor);
 
-  const print = new THREE.Mesh(
-    new THREE.PlaneGeometry(1, 1),
-    new THREE.MeshStandardMaterial({ map: ctx.logo, transparent: true, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2 })
-  );
+  // Every tee carries the InkPro print on the left chest, the pocket side
+  // (the viewer's right): small on the rail, and at the print size picked in
+  // the card on the chosen tee. A big print slides in towards the middle so
+  // it stays on the body of the tee.
+  const POCKET = { x: 0.17, y: 0.24, edge: 0.32 };
+  const RAIL_WIDTH = 0.14;
+  const printGeometry = new THREE.PlaneGeometry(1, 1);
+  const printMaterial = new THREE.MeshStandardMaterial({
+    map: ctx.logo, transparent: true, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2,
+  });
   const printWidths = { a5: 0.2, a4: 0.3, a3: 0.42 };
   let printWidth = printWidths[service.picks.size] || 0.3;
+  // Every tee also carries the logo across the upper back, turned to face out
+  // the back so it reads the right way round when the rack is dragged about.
+  const BACK = { y: 0.2, w: 0.34 };
 
   const tees = colours.map((colour, i) => {
     const holder = new THREE.Group();
     const home = new THREE.Vector3(-width / 2 + i * spacing, railY - 0.78, 0);
     holder.position.copy(home);
-    holder.rotation.y = Math.PI / 2.2;
+    holder.rotation.y = hang;
     holder.add(hanger());
     const shirt = new THREE.Mesh(getTeeGeometry(), fabric(colour.value));
     shirt.userData.index = i;
     holder.add(shirt);
+    const print = new THREE.Mesh(printGeometry, printMaterial);
+    print.position.set(POCKET.x, POCKET.y, TEE_FRONT);
+    print.scale.setScalar(RAIL_WIDTH);
+    holder.add(print);
+    const back = new THREE.Mesh(printGeometry, printMaterial);
+    back.position.set(0, BACK.y, -TEE_FRONT);
+    back.rotation.y = Math.PI;
+    back.scale.setScalar(BACK.w);
+    holder.add(back);
     spin.add(holder);
-    return { holder, shirt, home, colour, phase: i * 1.7 };
+    return { holder, shirt, print, back, home, colour, phase: i * 1.7 };
   });
 
   let selected = Math.max(0, colours.findIndex((c) => c.value === service.picks.colour));
   function select(index) {
     selected = index;
-    const tee = tees[index];
-    tee.holder.add(print);
   }
   select(selected);
 
   return {
     group, spin, motion: 'sway',
-    view: { dir: [0.3, 0.12, 1], target: [0, -0.12, 0.3], radius: 1.22 },
+    view: { dir: [0.3, 0.12, 1], target: [0, -0.12, 0.3], radius: 1.4 },
     apply(key, value) {
       if (key === 'colour') {
         const index = colours.findIndex((c) => c.value === value);
@@ -239,17 +266,20 @@ function teesScene(ctx, service) {
     },
     update(time, dt) {
       const aspect = ctx.logo.image ? ctx.logo.image.height / ctx.logo.image.width : 0.58;
-      const w = damp(print.scale.x, printWidth, 8, dt);
-      print.scale.set(w, w * aspect, 1);
-      print.position.set(0, 0.16, TEE_FRONT);
       tees.forEach((tee, i) => {
         const chosen = i === selected;
+        const w = damp(tee.print.scale.x, chosen ? printWidth : RAIL_WIDTH, 8, dt);
+        tee.print.scale.set(w, w * aspect, 1);
+        tee.back.scale.set(BACK.w, BACK.w * aspect, 1);
+        // Kept clear of the edge as it grows, so it never hangs off the tee.
+        const pocketX = Math.min(POCKET.x, POCKET.edge - w / 2);
+        tee.print.position.x = damp(tee.print.position.x, pocketX, 8, dt);
         // The chosen tee comes off the rail towards the viewer and turns to face them.
         const target = chosen ? new THREE.Vector3(0, -0.06, 0.78) : tee.home;
         tee.holder.position.x = damp(tee.holder.position.x, target.x, 5, dt);
         tee.holder.position.y = damp(tee.holder.position.y, target.y, 5, dt);
         tee.holder.position.z = damp(tee.holder.position.z, target.z, 5, dt);
-        tee.holder.rotation.y = damp(tee.holder.rotation.y, chosen ? 0 : Math.PI / 2.2, 5, dt);
+        tee.holder.rotation.y = damp(tee.holder.rotation.y, chosen ? 0 : hang, 5, dt);
         const sway = ctx.reduced ? 0 : Math.sin(time * 1.3 + tee.phase) * (chosen ? 0.02 : 0.045);
         tee.holder.rotation.z = sway;
       });
@@ -613,6 +643,21 @@ function bottleScene(ctx, service) {
   };
 }
 
+/** The car's file, fetched and parsed once for the page: the hero and the
+ * card each take a copy (geometry and textures shared), so the 6.9 MB model
+ * is decoded once, not twice. */
+let carFile = null;
+function loadCar(url, progress) {
+  if (!carFile) {
+    carFile = new Promise((resolve, reject) => {
+      new GLTFLoader().load(url, resolve, (event) => {
+        if (event.total) progress(event.loaded / event.total);
+      }, reject);
+    });
+  }
+  return carFile;
+}
+
 function carScene(ctx, service) {
   const group = new THREE.Group();
   const spin = new THREE.Group();
@@ -642,8 +687,8 @@ function carScene(ctx, service) {
   }
 
   const ready = new Promise((resolve, reject) => {
-    new GLTFLoader().load(ctx.config.car, (gltf) => {
-      const car = gltf.scene;
+    loadCar(ctx.config.car, ctx.progress).then((gltf) => {
+      const car = gltf.scene.clone(true);
       const box = new THREE.Box3().setFromObject(car);
       const size = box.getSize(new THREE.Vector3());
       const scale = 3.2 / Math.max(size.x, size.z);
@@ -683,8 +728,6 @@ function carScene(ctx, service) {
       addDoorLogos(car, holder);
       paint();
       resolve();
-    }, (event) => {
-      if (event.total) ctx.progress(event.loaded / event.total);
     }, reject);
   });
 
@@ -1181,18 +1224,19 @@ export function init({ root, config, quality = 'high' }) {
     view.base = 0;
     view.presence = reduced ? 1 : 0;
     view.lastMove = 0;
-    view.ready = !instance.ready;
+    view.ready = false;
     instance.group.scale.setScalar(0.001);
-    element.setAttribute('data-3d', view.ready ? 'ready' : 'loading');
-    if (instance.ready) {
-      instance.ready.then(() => {
-        view.ready = true;
-        element.setAttribute('data-3d', 'ready');
+    element.setAttribute('data-3d', 'loading');
+    // Shown only once its shaders are compiled and its pictures are on the
+    // GPU (warm), so its first frame never stalls the page.
+    Promise.resolve(instance.ready)
+      .then(() => warm(view.scene, view.camera))
+      .then(() => {
+        view.ready = true; // data-3d="ready" once its first frame is drawn
       }, (error) => {
         element.setAttribute('data-3d', 'failed'); // the photo stays
         if (window.console) console.warn('Showcase scene failed:', service.slug, error);
       });
-    }
     bindInput(view);
   }
 
@@ -1260,6 +1304,16 @@ export function init({ root, config, quality = 'high' }) {
     view.service.picks[key] = value;
     if (view.instance) view.instance.apply(key, value);
   });
+  // The hero follows the choices made in the cards (a colour picked, a tee
+  // tapped on the rail), so the two always show the same thing.
+  ['showcase:pick', 'showcase:stage-pick'].forEach((name) => {
+    window.addEventListener(name, (event) => {
+      const show = hero && hero.shows.get(event.detail.slug);
+      if (!show) return;
+      show.service.picks[event.detail.key] = event.detail.value;
+      show.instance.apply(event.detail.key, event.detail.value);
+    });
+  });
 
   // --- sizes and visibility, observed rather than measured each frame -----
   // Nothing in the frame loop reads layout, so it never forces the browser
@@ -1276,7 +1330,9 @@ export function init({ root, config, quality = 'high' }) {
     });
   });
   const ahead = new IntersectionObserver((entries) => {
-    entries.forEach((entry) => { if (entry.isIntersecting) build(byElement.get(entry.target)); });
+    entries.forEach((entry) => {
+      if (entry.isIntersecting) later(() => build(byElement.get(entry.target)), true);
+    });
   }, { rootMargin: '900px 0px' });
   const onScreen = new IntersectionObserver((entries) => {
     entries.forEach((entry) => {
@@ -1308,15 +1364,75 @@ export function init({ root, config, quality = 'high' }) {
       view.canvas.width = view.width;
       view.canvas.height = view.height;
     });
+    if (hero) {
+      hero.canvas.width = hero.width;
+      hero.canvas.height = hero.height;
+    }
   }
 
-  // While the page is scrolling, only one view is redrawn per frame, in
-  // turn. Each picture lives in its card's own canvas, so the others simply
-  // keep their last frame and scroll with the page; the GPU time saved goes
-  // to keeping the scroll itself at full frame rate.
+  // While the page is scrolling, the 3D keeps moving but costs no more than
+  // one card a frame: the hero draws every frame, and the visible cards take
+  // turns (a card's very first frame jumps the queue, so none arrives
+  // blank). Each card's motion is timed from its own last draw, so taking
+  // turns lowers its frame rate, never its speed.
   let lastScroll = 0;
-  window.addEventListener('scroll', () => { lastScroll = performance.now(); }, { passive: true });
   let turn = 0;
+  window.addEventListener('scroll', () => { lastScroll = performance.now(); }, { passive: true });
+
+  // --- work that would cost a frame waits for a quiet moment ---------------
+  // Building a scene, compiling its shaders and uploading its pictures each
+  // take tens to hundreds of milliseconds. Done as a card scrolls in, they
+  // stall the scroll; so they are queued and done one at a time, when the
+  // browser is idle and the page has not scrolled for a moment.
+  const jobs = [];
+  let pumping = false;
+  const whenIdle = window.requestIdleCallback
+    ? (fn) => window.requestIdleCallback(fn, { timeout: 2000 })
+    : (fn) => setTimeout(fn, 50);
+  function later(job, first) {
+    if (first) jobs.unshift(job); else jobs.push(job);
+    if (pumping) return;
+    pumping = true;
+    whenIdle(function run() {
+      if (performance.now() - lastScroll < 300) { setTimeout(() => whenIdle(run), 120); return; }
+      const next = jobs.shift();
+      if (next) next();
+      if (jobs.length) whenIdle(run); else pumping = false;
+    });
+  }
+  /** Compiles a scene's shaders in the background (compileAsync lets the
+   * driver do it off the main thread), uploads its textures one per quiet
+   * moment, then draws it once, unseen, in another (which sends its shapes
+   * to the GPU). Resolves when its first real frame will draw without a
+   * stall. */
+  function warm(scene, camera) {
+    return renderer.compileAsync(scene, camera).then(() => new Promise((resolve) => {
+      const textures = new Set();
+      scene.traverse((object) => {
+        if (!object.material) return;
+        [].concat(object.material).forEach((material) => {
+          Object.values(material).forEach((value) => { if (value && value.isTexture) textures.add(value); });
+        });
+      });
+      const list = [...textures];
+      // Nothing is culled for the rehearsal: the camera is not in place yet,
+      // and every shape must be drawn once to reach the GPU.
+      function rehearse() {
+        const culled = [];
+        scene.traverse((object) => {
+          if (object.frustumCulled) { culled.push(object); object.frustumCulled = false; }
+        });
+        renderer.setViewport(0, 0, 1, 1);
+        renderer.render(scene, camera);
+        culled.forEach((object) => { object.frustumCulled = true; });
+        resolve();
+      }
+      later(function upload() {
+        if (list.length) renderer.initTexture(list.shift());
+        later(list.length ? upload : rehearse, true);
+      }, true);
+    }));
+  }
   const slow = { frames: 0, total: 0, checked: false };
 
   const clock = new THREE.Clock();
@@ -1327,6 +1443,7 @@ export function init({ root, config, quality = 'high' }) {
     if (document.hidden) return;
 
     const drawable = [...views.values()].filter((v) => v.visible && v.instance && v.ready && v.width && v.height);
+    if (hero && hero.visible && hero.width && hero.height) drawable.unshift(hero);
     if (!drawable.length) return;
 
     // Two seconds of drawing at under ~45fps: halve the pixels, once.
@@ -1340,9 +1457,15 @@ export function init({ root, config, quality = 'high' }) {
     }
 
     const scrolling = performance.now() - lastScroll < 150;
-    turn = (turn + 1) % drawable.length;
-    drawable.forEach((view, index) => {
-      if (scrolling && index !== turn) return;
+    const cards = drawable.filter((v) => v !== hero);
+    const turnCard = cards.find((v) => !v.drawn) || cards[turn++ % (cards.length || 1)];
+    const frameDt = dt; // each card below shadows dt with its own
+    drawable.forEach((view) => {
+      if (view === hero) { drawHero(time, frameDt); return; }
+      if (scrolling && view !== turnCard) return;
+      // Time since this card last drew, not since the last frame.
+      const dt = Math.min(view.drawnAt === undefined ? 0 : time - view.drawnAt, 0.1);
+      view.drawnAt = time;
       const { instance, camera } = view;
       const { width, height } = view;
 
@@ -1395,7 +1518,172 @@ export function init({ root, config, quality = 'high' }) {
       const h = view.canvas.height;
       view.context.clearRect(0, 0, w, h);
       view.context.drawImage(renderer.domElement, 0, 0, w, h, 0, 0, w, h);
+      if (!view.drawn) {
+        view.drawn = true;
+        view.element.setAttribute('data-3d', 'ready');
+      }
     });
+  }
+
+  // --- the hero: the cards' scenes, one service at a time -----------------
+  const heroElement = document.querySelector('[data-hero-stage]');
+  const picker = window.inkHero;
+  const hero = heroElement && picker && picker.items.length ? {
+    element: heroElement,
+    canvas: heroElement.querySelector('.hb-canvas'),
+    shows: new Map(), active: null,
+    width: 0, height: 0, visible: false,
+    pointer: { down: false, x: 0 }, lean: new THREE.Vector2(),
+  } : null;
+
+  /** The hero's own copy of a service's scene, built on first use. */
+  function heroShow(slug) {
+    if (hero.shows.has(slug)) return hero.shows.get(slug);
+    const base = config.services.find((s) => s.slug === slug)
+      || { slug, name: slug, scene: 'card', image: '', picks: {}, choices: {} };
+    const card = views.get(slug);
+    const service = { ...base, picks: { ...(card ? card.service.picks : base.picks) } };
+    const ctx = { renderer, logo, quality, reduced, config, progress() {} };
+    const instance = (BUILDERS[service.scene] || cardScene)(ctx, service);
+    const show = {
+      service, instance, scene: studio(), camera: new THREE.PerspectiveCamera(30, 1, 0.05, 50),
+      lookAt: new THREE.Vector3(), lean: hero.lean, framed: false,
+      yaw: 0, yawTarget: 0, base: 0, presence: 0, lastMove: 0, ready: !instance.ready,
+    };
+    show.scene.add(instance.group);
+    instance.group.scale.setScalar(0.001);
+    show.ready = false;
+    Promise.resolve(instance.ready)
+      .then(() => warm(show.scene, show.camera))
+      .then(() => { show.ready = true; }, () => { show.failed = true; });
+    hero.shows.set(slug, show);
+    return show;
+  }
+
+  /** Where the model goes in the stage: clear of the headline panel on the
+   * left and the picker at the bottom right on a wide screen; the whole
+   * stage on a phone, where both sit below it. */
+  function heroRect(width, height) {
+    if (width / height < 1.15) return { x: 0, y: 0, w: width, h: height };
+    const left = width / height > 1.5 ? 0.45 : 0.36;
+    return {
+      x: Math.round(width * left), y: Math.round(height * 0.04),
+      w: Math.round(width * (0.985 - left)), h: Math.round(height * 0.74),
+    };
+  }
+
+  function drawHero(time, dt) {
+    // The countdown waits while the visitor drags, or a model is still loading.
+    picker.tick(dt, hero.pointer.down || !(hero.active && hero.active.ready));
+    const wanted = picker.items[picker.cur].slug;
+    if (!hero.active) {
+      hero.active = heroShow(wanted);
+      hero.active.yaw = hero.active.yawTarget = 0;
+    }
+    let show = hero.active;
+    // A new service: the one on stage bows out quickly, then the next comes in.
+    const leaving = show.service.slug !== wanted;
+    if (leaving && (show.presence < 0.03 || !show.ready)) {
+      show.presence = 0;
+      show = hero.active = heroShow(wanted);
+      show.yaw = show.yawTarget = 0;
+      show.presence = 0;
+      show.entered = false;
+    }
+    const going = show.service.slug !== wanted;
+    if (show.ready && !going && !show.entered) {
+      show.entered = true;
+      if (show.instance.onEnter) show.instance.onEnter();
+      hero.element.setAttribute('data-3d', 'ready');
+    }
+    // Build the next one while this one is on show, so it is ready in time.
+    if (show.presence > 0.95) {
+      const next = picker.items[(picker.cur + 1) % picker.items.length].slug;
+      if (!hero.shows.has(next) && !hero.queued) {
+        hero.queued = true;
+        later(() => { heroShow(next); hero.queued = false; });
+      }
+    }
+
+    const { instance, camera } = show;
+    const rect = heroRect(hero.width, hero.height);
+    if (rect.w > buffer.width || rect.h > buffer.height) {
+      buffer.width = Math.max(buffer.width, rect.w);
+      buffer.height = Math.max(buffer.height, rect.h);
+      renderer.setSize(buffer.width, buffer.height, false);
+    }
+    const aspect = rect.w / rect.h;
+    if (Math.abs(camera.aspect - aspect) > 1e-3) {
+      camera.aspect = aspect;
+      camera.updateProjectionMatrix();
+    }
+    const framing = goal(show, aspect);
+    const glide = show.framed && !reduced ? 4 : 1000;
+    show.framed = true;
+    ['x', 'y', 'z'].forEach((axis) => {
+      camera.position[axis] = damp(camera.position[axis], framing.position[axis], glide, dt);
+      show.lookAt[axis] = damp(show.lookAt[axis], framing.target[axis], glide, dt);
+    });
+    camera.lookAt(show.lookAt);
+
+    const target = going || !show.ready ? 0 : 1;
+    show.presence = reduced ? target : damp(show.presence, target, going ? 10 : 3.5, dt);
+    const p = show.presence;
+    instance.group.scale.setScalar(Math.max(0.001, p < 0.01 ? 0.001 : 0.8 + 0.2 * p));
+    instance.group.position.y = (1 - p) * -0.3;
+    instance.group.rotation.y = (1 - p) * -0.9;
+
+    const idle = !hero.pointer.down && performance.now() - show.lastMove > 2500;
+    if (idle && !reduced) {
+      if (instance.motion === 'spin') show.yawTarget += dt * 0.35;
+      if (instance.motion === 'sway') {
+        show.yawTarget = damp(show.yawTarget, Math.sin(time * 0.45 + show.service.slug.length) * 0.32, 0.8, dt);
+      }
+    }
+    show.yaw = damp(show.yaw, show.yawTarget, 6, dt);
+    show.base = damp(show.base, instance.baseYaw || 0, 3, dt);
+    instance.spin.rotation.y = show.yaw + show.base;
+    instance.update(time, dt);
+
+    const context = hero.context;
+    context.clearRect(0, 0, hero.canvas.width, hero.canvas.height);
+    if (p < 0.01) return;
+    renderer.setViewport(0, buffer.height - rect.h, rect.w, rect.h);
+    renderer.render(show.scene, camera);
+    const w = Math.round(rect.w * pixelRatio);
+    const h = Math.round(rect.h * pixelRatio);
+    context.drawImage(renderer.domElement, 0, 0, w, h,
+      Math.round(rect.x * pixelRatio), Math.round(rect.y * pixelRatio), w, h);
+  }
+
+  if (hero) {
+    hero.context = hero.canvas.getContext('2d');
+    const { element, pointer } = hero;
+    element.addEventListener('pointerdown', (event) => {
+      pointer.down = true;
+      pointer.x = event.clientX;
+      element.setPointerCapture(event.pointerId);
+    });
+    element.addEventListener('pointermove', (event) => {
+      const rect = element.getBoundingClientRect();
+      hero.lean.set(((event.clientX - rect.left) / rect.width) * 2 - 1, ((event.clientY - rect.top) / rect.height) * 2 - 1);
+      if (!pointer.down || !hero.active) return;
+      hero.active.yawTarget += (event.clientX - pointer.x) * 0.008;
+      hero.active.lastMove = performance.now();
+      pointer.x = event.clientX;
+    });
+    element.addEventListener('pointerleave', () => hero.lean.set(0, 0));
+    const release = () => { pointer.down = false; };
+    element.addEventListener('pointerup', release);
+    element.addEventListener('pointercancel', release);
+    new ResizeObserver(([entry]) => {
+      hero.width = Math.round(entry.contentRect.width);
+      hero.height = Math.round(entry.contentRect.height);
+      hero.canvas.width = Math.round(hero.width * pixelRatio);
+      hero.canvas.height = Math.round(hero.height * pixelRatio);
+    }).observe(element);
+    new IntersectionObserver(([entry]) => { hero.visible = entry.isIntersecting; }).observe(element);
+    element.setAttribute('data-3d', 'loading');
   }
 
   // Text is drawn in the display face; wait (briefly) for it to be ready.
@@ -1406,6 +1694,7 @@ export function init({ root, config, quality = 'high' }) {
     views.forEach((view) => {
       sizes.observe(view.element);
       ahead.observe(view.element);
+      later(() => build(view)); // in page order, ready before it is reached
       onScreen.observe(view.element);
       revealed.observe(view.card);
     });

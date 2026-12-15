@@ -57,11 +57,25 @@ class PricingRuleInline(admin.TabularInline):
 
 @admin.register(ServiceCategory)
 class ServiceCategoryAdmin(admin.ModelAdmin):
-    list_display = ('name', 'slug', 'rule_count', 'photo_count', 'display_order', 'is_active')
-    list_editable = ('display_order', 'is_active')
+    list_display = (
+        'name', 'slug', 'rule_count', 'photo_count', 'display_order', 'is_active', 'show_in_hero'
+    )
+    list_editable = ('display_order', 'is_active', 'show_in_hero')
+    list_filter = ('is_active', 'show_in_hero')
     prepopulated_fields = {'slug': ('name',)}
     search_fields = ('name', 'description')
     inlines = [CategoryImageInline, PricingRuleInline]
+    actions = ['show_in_hero_action', 'hide_from_hero_action']
+
+    @admin.action(description='Show the selected services in the homepage hero')
+    def show_in_hero_action(self, request, queryset):
+        count = queryset.update(show_in_hero=True)
+        self.message_user(request, f'{count} service(s) will show in the homepage hero.')
+
+    @admin.action(description='Hide the selected services from the homepage hero')
+    def hide_from_hero_action(self, request, queryset):
+        count = queryset.update(show_in_hero=False)
+        self.message_user(request, f'{count} service(s) hidden from the homepage hero.')
 
     @admin.display(description='Pricing rules')
     def rule_count(self, obj):

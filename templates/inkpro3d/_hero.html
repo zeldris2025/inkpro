@@ -1,15 +1,16 @@
 {% comment %}
 The 3D showroom hero, from the inkpro3d package (its home.html, hero section).
-It turns through every active service on the rate card, in the rate card's
-order, about every six seconds: each one's 3D model, drawn by
-static/inkpro3d/inkpro3d.js on the #gl canvas at the end of the page, with its
-name and price exactly as the service cards below show them, a link to its card
-and one to its quote. hero_items comes from main/showcase.py; a new service
-gets a poster with its name until it has a model of its own.
+It turns through the active services ticked "show in homepage hero" in the
+admin (Service categories), in display order, about every six seconds. Each
+one is shown in 3D with the very scene its service card further down uses
+(static/js/showcase3d.js draws both, into .hb-canvas here), with its name and
+price exactly as the card shows them, a link to the card and one to its quote.
+hero_items comes from main/showcase.py.
 
 The side panel is rendered here, so its first service, links and buttons work
-before, and without, the 3D: the script only moves them on. Hovering or
-focusing it pauses the turning; so does prefers-reduced-motion, for good.
+before, and without, the 3D: static/js/hero.js moves them on. Hovering or
+focusing it pauses the turning; so does prefers-reduced-motion, for good. A
+browser that cannot show the 3D sees each service's photo instead.
 
 Other changes from the package: the quote button points at the quote builder;
 the launch-offer marquee sits under the heading when it is switched on;
@@ -18,7 +19,11 @@ Styles are scoped under .ink3d (static/inkpro3d/inkpro3d.css).
 {% endcomment %}
 <div class="ink3d">
 <section class="hb" id="top" data-scene="press" aria-label="Our services in 3D">
-  <div class="stage" data-view="heroB"><span class="hint" style="top:28px;bottom:auto">Drag to turn</span></div>
+  <div class="stage" data-hero-stage>
+    {% with first=hero_items.0 %}<img class="hb-photo" id="hb-photo" alt=""{% if first.image %} src="{{ first.image }}"{% else %} hidden{% endif %}>{% endwith %}
+    <canvas class="hb-canvas" aria-hidden="true"></canvas>
+    <span class="hint" style="top:28px;bottom:auto">Drag to turn</span>
+  </div>
   <div class="hb-copy wrap">
     <div class="hb-panel">
       <div class="pills"><span>Same-day printing available</span></div>

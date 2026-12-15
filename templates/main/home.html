@@ -252,17 +252,12 @@ bare "three", and the hero layer's full URL resolves to the same module.{% endco
 } }
 </script>
 <script src="{% static 'js/showcase.js' %}"></script>
+<script src="{% static 'js/hero.js' %}" defer></script>
 {% endblock %}
 
 {% block scripts %}
-{% comment %}The showroom hero's canvas and scripts, in this order. three.js is
-pinned to r128 (as a global): inkpro3d.js depends on that version. The service
-cards' 3D (showcase3d.js) imports its own, newer three.js as a module.{% endcomment %}
-<canvas id="gl" aria-hidden="true"></canvas>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/environments/RoomEnvironment.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/geometries/RoundedBoxGeometry.js"></script>
-<script src="{% static 'inkpro3d/inkpro3d.js' %}"></script>
+{% comment %}The hero and the service cards share one 3D module
+(showcase3d.js), so each service looks the same in both.{% endcomment %}
 {{ showcase_config }}
 <script>window.SHOWCASE_MODULE = "{% static 'js/showcase3d.js' %}";</script>
 {% if ENABLE_3D_HERO %}

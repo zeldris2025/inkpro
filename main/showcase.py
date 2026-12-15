@@ -175,14 +175,16 @@ def showcase_items(categories):
     items = []
     for category in categories:
         spec = SHOWCASE.get(category.slug, DEFAULT)
-        image = category.card_image
         items.append({
             'category': category,
             'scene': spec['scene'],
             'hint': spec['hint'],
             'options': spec['options'],
             'credit': spec.get('credit', ''),
-            'image_url': image.url if image else '',
+            # The homepage shows the 3D models only, never the service photos:
+            # no photo under the 3D view and none textured onto a scene, which
+            # draws its own art instead. Photos stay on the service pages.
+            'image_url': '',
             'state': _unbraced(json.dumps({
                 'slug': category.slug,
                 'picks': {o['key']: o['default'] for o in spec['options']},
@@ -223,23 +225,6 @@ def stage_config_script(*args, **kwargs):
     return mark_safe(_unbraced(json_script(stage_config(*args, **kwargs), 'showcase-config')))
 
 
-#: The model the 3D showroom hero shows for each service. A service not listed
-#: here gets ``print``: a poster with its name on it, so a new service still
-#: has a place in the hero the day it is added.
-HERO_MODELS = {
-    'heat-press': 'tee',
-    'names-numbers': 'jersey',
-    'banner-prints': 'banner',
-    'sticker-prints': 'stickers',
-    'small-format-stickers': 'sheet',
-    'vehicle-decals': 'van',
-    'one-way-vision': 'window',
-    'canvas-prints': 'canvas',
-    'pull-up-banners': 'pullup',
-    'funeral-badges': 'badge',
-}
-
-
 def price_line(category):
     """"From $5.00", as the service cards print it, or "Priced on quote"."""
     price = category.price_from
@@ -247,21 +232,24 @@ def price_line(category):
 
 
 def hero_items(categories):
-    """One entry per active service, in the rate card's order, for the hero.
+    """One entry per active service ticked "show in homepage hero" in the
+    admin, in the rate card's order, for the hero.
 
     The hero turns through these: its model, the service's name and price as
-    the cards below show them, a link to its card and one to its quote.
+    the cards below show them, a link to its card and one to its quote, and
+    no photo: the homepage shows the 3D models only (see showcase_items).
     """
     return [
         {
             'slug': category.slug,
-            'model': HERO_MODELS.get(category.slug, 'print'),
             'name': category.name,
             'price': price_line(category),
             'card': f'#service-{category.slug}',
             'quote': reverse('quote_configure', args=[category.slug]),
+            'image': '',
         }
         for category in categories
+        if category.show_in_hero
     ]
 
 

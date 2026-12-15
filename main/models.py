@@ -67,6 +67,12 @@ class ServiceCategory(models.Model):
     hero_image = models.ImageField(upload_to='categories/', blank=True, null=True)
     display_order = models.IntegerField(default=0)
     is_active = models.BooleanField(default=True)
+    show_in_hero = models.BooleanField(
+        'show in homepage hero',
+        default=True,
+        help_text='Turn through this service in the 3D showroom at the top of the homepage. '
+        'Only active services are shown; they appear in display order.',
+    )
 
     class Meta:
         verbose_name_plural = 'service categories'

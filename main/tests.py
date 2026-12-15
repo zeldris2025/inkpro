@@ -1633,12 +1633,22 @@ class ShowroomHeroTests(TestCase):
 
     def test_the_hero_and_its_scripts_are_on_the_homepage(self):
         response = self.client.get(reverse('home'))
-        self.assertContains(response, 'data-view="heroB"')
-        self.assertContains(response, '<canvas id="gl"')
+        self.assertContains(response, 'data-hero-stage')
+        self.assertContains(response, '<canvas class="hb-canvas"')
         self.assertContains(response, 'inkpro3d/inkpro3d.css')
-        self.assertContains(response, 'inkpro3d/inkpro3d.js')
-        # three.js stays on r128: inkpro3d.js is written against it.
-        self.assertContains(response, 'three.js/r128/three.min.js')
+        self.assertContains(response, 'js/hero.js')
+        # The hero draws with the service cards' own 3D module, so a service
+        # looks the same in both; no second copy of three.js.
+        self.assertContains(response, 'js/showcase3d.js')
+        self.assertNotContains(response, 'three.js/r128')
+        self.assertNotContains(response, 'inkpro3d/inkpro3d.js')
+
+    def test_its_scenes_are_the_service_cards_scenes(self):
+        body = self.client.get(reverse('home')).content.decode()
+        found = re.search(r'<script id="showcase-config" type="application/json">(.*?)</script>', body, re.S)
+        scenes = {s['slug']: s['scene'] for s in json.loads(found.group(1))['services']}
+        for item in self.hero_items():
+            self.assertIn(item['slug'], scenes)
 
     def test_its_quote_link_is_the_quote_builder(self):
         body = self.client.get(reverse('home')).content.decode()
@@ -1660,10 +1670,6 @@ class ShowroomHeroTests(TestCase):
         self.assertEqual(
             [item['slug'] for item in items],
             [category.slug for category in active_categories()],
-        )
-        self.assertEqual(
-            {item['slug']: item['model'] for item in items},
-            {'heat-press': 'tee', 'vehicle-decals': 'van', 'pull-up-banners': 'pullup', 'canvas-prints': 'canvas'},
         )
         body = self.client.get(reverse('home')).content.decode()
         self.assertEqual(body.count('<button type="button" aria-label="Canvas Prints" aria-pressed='), 1)
@@ -1692,13 +1698,34 @@ class ShowroomHeroTests(TestCase):
         ServiceCategory.objects.create(name='Mugs', slug='mugs')
         items = {item['slug']: item for item in self.hero_items()}
         self.assertEqual(items['mugs']['price'], 'Priced on quote')
-        # ...and, with no model of its own yet, gets a poster with its name.
-        self.assertEqual(items['mugs']['model'], 'print')
+        # ...and, with no scene of its own yet, the generic card, as below.
+        config = self.client.get(reverse('home')).content.decode()
+        self.assertIn('"slug": "mugs", "name": "Mugs", "scene": "card"', config)
+
+    def test_a_service_can_be_left_out_of_the_hero(self):
+        ServiceCategory.objects.filter(slug='vehicle-decals').update(show_in_hero=False)
+        self.assertEqual([item['slug'] for item in self.hero_items()], ['heat-press', 'pull-up-banners'])
+        body = self.client.get(reverse('home')).content.decode()
+        self.assertIn('/ 02</div>', body)
+        # It keeps its card further down the page.
+        self.assertIn('id="service-vehicle-decals"', body)
+
+    def test_the_admin_chooses_the_hero_services(self):
+        admin = User.objects.create_superuser('boss', 'boss@example.com', 'pw')
+        self.client.force_login(admin)
+        url = reverse('admin:main_servicecategory_changelist')
+        page = self.client.get(url)
+        self.assertContains(page, 'show in homepage hero', status_code=200)
+        ids = list(ServiceCategory.objects.filter(slug__in=['heat-press', 'pull-up-banners']).values_list('pk', flat=True))
+        self.client.post(url, {'action': 'hide_from_hero_action', '_selected_action': ids})
+        self.assertEqual([item['slug'] for item in self.hero_items()], ['vehicle-decals'])
+        self.client.post(url, {'action': 'show_in_hero_action', '_selected_action': ids})
+        self.assertEqual(len(self.hero_items()), 3)
 
     def test_no_services_leaves_out_the_picker(self):
         ServiceCategory.objects.update(is_active=False)
         body = self.client.get(reverse('home')).content.decode()
-        self.assertIn('data-view="heroB"', body)
+        self.assertIn('data-hero-stage', body)
         self.assertNotIn('id="hb-side"', body)
         self.assertNotIn('id="hero-items"', body)
 

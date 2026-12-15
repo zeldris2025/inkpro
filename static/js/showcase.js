@@ -82,8 +82,10 @@
 
   function boot(root) {
     var reason = decline();
+    var hero = document.querySelector('[data-hero-stage]');
     if (reason || !window.SHOWCASE_MODULE) {
       root.setAttribute('data-3d', 'skipped:' + (reason || 'no-module'));
+      if (hero) hero.setAttribute('data-3d', 'skipped');
       return;
     }
     var config = JSON.parse(document.getElementById('showcase-config').textContent);
@@ -100,6 +102,7 @@
       .catch(function (error) {
         // Keep the photos. A CDN hiccup must never cost a visitor the page.
         root.setAttribute('data-3d', 'failed');
+        if (hero) hero.setAttribute('data-3d', 'failed');
         if (window.console) console.warn('Showcase 3D unavailable:', error);
       });
   }
@@ -108,7 +111,15 @@
     var root = document.querySelector('[data-showcase]');
     if (!root) return;
     if (!('IntersectionObserver' in window)) return; // photos only
-    // Fetch three.js only once the section is getting close.
+    // The hero at the top shows the same scenes: with it on the page, fetch
+    // three.js as soon as the page has loaded. (The cards' scenes are still
+    // each built only as they come near.)
+    if (document.querySelector('[data-hero-stage]')) {
+      if (document.readyState === 'complete') boot(root);
+      else window.addEventListener('load', function () { boot(root); });
+      return;
+    }
+    // Otherwise fetch three.js only once the section is getting close.
     var near = new IntersectionObserver(function (entries) {
       if (entries.some(function (entry) { return entry.isIntersecting; })) {
         near.disconnect();

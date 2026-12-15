@@ -21,7 +21,6 @@
 .ink3d .btn:focus-visible,.ink3d button:focus-visible,.ink3d input:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
 html.js .ink3d .rv{opacity:0;transform:translateY(28px);transition:opacity .9s,transform .9s cubic-bezier(.2,.7,.2,1)}
 html.js .ink3d .rv.in{opacity:1;transform:none}
-#gl{position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:5}
 @media (prefers-reduced-motion:reduce){
 .ink3d,.ink3d *,.ink3d *::before,.ink3d *::after{animation:none!important;transition:none!important}
 }
@@ -154,3 +153,22 @@ html.js .ink3d .rv.in{opacity:1;transform:none}
 .ink3d .hb-nav .dots button{width:20px}
 .ink3d .hb-nav .dots button::after{width:12px}
 }
+
+/* The hero's 3D is drawn by the service cards' module (showcase3d.js) into
+   this canvas; the service's photo shows until it is ready, and instead of
+   it where 3D is unavailable. */
+.ink3d .hb .stage .hb-canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;opacity:0;transition:opacity .6s}
+.ink3d .hb .stage[data-3d=ready] .hb-canvas{opacity:1}
+.ink3d .hb .stage .hb-photo{position:absolute;right:4%;top:8%;width:48%;height:66%;object-fit:contain;filter:drop-shadow(0 30px 40px rgba(0,0,0,.5));transition:opacity .6s}
+.ink3d .hb .stage[data-3d=ready] .hb-photo{opacity:0}
+@media(max-width:760px){.ink3d .hb .stage .hb-photo{inset:12% 8% 8%;width:auto;height:auto}}
+
+/* A plain, still background: no framed "screen" round the model (border,
+   rounded corners, corner marks), no scan line sweeping down it, no glows
+   and no grid. The hero sits on the site's own background, edge to edge,
+   below the header. */
+.ink3d{background:transparent}
+.ink3d::before{content:none}
+.ink3d .hb .stage{border:0;border-radius:0;background:none;inset:6.75rem 0 0}
+.ink3d .hb .stage::before,.ink3d .hb .stage::after{content:none}
+@media(max-width:760px){.ink3d .hb .stage{inset:5.75rem 0 auto}}
