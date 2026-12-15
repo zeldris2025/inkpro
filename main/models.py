@@ -1016,6 +1016,7 @@ class EmailTemplate(models.Model):
     PAYMENT_REMINDER = 'PAYMENT_REMINDER'
     STAFF_OVERDUE_DIGEST = 'STAFF_OVERDUE_DIGEST'
     WEEKLY_REPORT = 'WEEKLY_REPORT'
+    WEEKLY_SUMMARY = 'WEEKLY_SUMMARY'
     KEY_CHOICES = [
         (QUOTE_RECEIVED, 'Customer — quote request received'),
         (QUOTE_SENT, 'Customer — your quote is ready'),
@@ -1027,6 +1028,7 @@ class EmailTemplate(models.Model):
         (PAYMENT_REMINDER, 'Customer — payment reminder'),
         (STAFF_OVERDUE_DIGEST, 'Staff — daily overdue invoices summary'),
         (WEEKLY_REPORT, 'Managers — scheduled report'),
+        (WEEKLY_SUMMARY, 'Managers — weekly report, Monday to Saturday'),
     ]
 
     key = models.CharField(max_length=40, choices=KEY_CHOICES, unique=True)
@@ -1221,3 +1223,130 @@ class WeeklyReport(models.Model):
         if last == self.period_start:
             return f'{self.period_start:%d %b %Y}'
         return f'{self.period_start:%d %b} – {last:%d %b %Y}'
+
+
+# -- the Monday-to-Saturday weekly report --------------------------------------
+class WeeklySummaryRecipient(models.Model):
+    """Someone who gets the Monday-to-Saturday weekly report by email."""
+
+    email = models.EmailField(unique=True)
+    name = models.CharField(max_length=200, blank=True)
+    is_active = models.BooleanField(
+        default=True, help_text='Untick to stop sending the report here without deleting the address.'
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['email']
+        verbose_name = 'weekly report recipient'
+
+    def __str__(self):
+        return f'{self.name} <{self.email}>' if self.name else self.email
+
+
+class WeeklySummarySchedule(models.Model):
+    """When the Monday-to-Saturday weekly report goes out: one row, edited in the admin.
+
+    It goes every week on ``send_day`` at ``send_time`` (Apia time) and covers
+    the Monday-to-Saturday week ending on or before that day: sent on a
+    Saturday it covers the week ending that day, sent on any other day it
+    covers the last full Monday-to-Saturday week.
+    """
+
+    WEEKDAY_CHOICES = [(index, name) for index, name in enumerate(calendar.day_name)]
+    #: A send is still made this long after its time (the site was down, say),
+    #: but no later, so a stale report never goes out days late.
+    GRACE = timedelta(days=1)
+
+    is_enabled = models.BooleanField(
+        'send the report', default=True,
+        help_text='Untick to stop sending the report. Recipients are kept.',
+    )
+    send_day = models.PositiveSmallIntegerField(
+        'send on', choices=WEEKDAY_CHOICES, default=0,
+        help_text='Sent on a Saturday, it covers the week ending that day, so pick a time after '
+        'closing. Sent on any other day, it covers the last full Monday-to-Saturday week.',
+    )
+    send_time = models.TimeField(default=time(8, 0), help_text='Apia time.')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'weekly report schedule'
+        verbose_name_plural = 'weekly report schedule'
+
+    def __str__(self):
+        if not self.is_enabled:
+            return 'Weekly report schedule (off)'
+        return f'Every {self.get_send_day_display()} at {self.send_time:%H:%M}'
+
+    @classmethod
+    def load(cls):
+        """The one schedule, created with the defaults the first time it is asked for."""
+        schedule, _ = cls.objects.get_or_create(pk=1)
+        return schedule
+
+    @staticmethod
+    def week_for(day):
+        """(Monday, Sunday) of the Monday-to-Saturday week a send on *day* covers.
+
+        The Sunday is the day after the last day covered, as in [first, end).
+        """
+        saturday = day - timedelta(days=(day.weekday() - 5) % 7)
+        return saturday - timedelta(days=5), saturday + timedelta(days=1)
+
+    def send_at(self, day):
+        """Aware datetime of the send on *day*."""
+        return timezone.make_aware(datetime.combine(day, self.send_time))
+
+    def latest_send_day(self, now=None):
+        """The most recent send day whose send time is at or before *now*."""
+        now = now or timezone.now()
+        today = timezone.localtime(now).date()
+        day = today - timedelta(days=(today.weekday() - self.send_day) % 7)
+        if self.send_at(day) > now:
+            day -= timedelta(days=7)
+        return day
+
+    def due_day(self, now=None):
+        """The send day that is due at *now*, or None.
+
+        Due from its send time until ``GRACE`` later, while the schedule is on.
+        """
+        now = now or timezone.now()
+        if not self.is_enabled:
+            return None
+        day = self.latest_send_day(now)
+        if now - self.send_at(day) > self.GRACE:
+            return None
+        return day
+
+    def next_send(self, now=None):
+        """When the next report goes out, or None if the schedule is off."""
+        if not self.is_enabled:
+            return None
+        return self.send_at(self.latest_send_day(now) + timedelta(days=7))
+
+
+class WeeklySummaryLog(models.Model):
+    """One weekly report: claimed before sending, so it goes out exactly once."""
+
+    #: Failed sends are retried this many times in all before giving up.
+    MAX_ATTEMPTS = 3
+    #: Rows older than this are deleted; a week stops being due a day after its send.
+    KEEP_FOR = timedelta(days=7)
+
+    week_start = models.DateField(unique=True, help_text='The Monday the report starts on.')
+    attempts = models.PositiveIntegerField(default=0)
+    claimed_at = models.DateTimeField(null=True, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    recipients = models.TextField(blank=True, help_text='Who it was sent to, one per line.')
+    error = models.TextField(blank=True, help_text='Why the last attempt failed, if it did.')
+
+    class Meta:
+        ordering = ['-week_start']
+        verbose_name = 'weekly report sent'
+        verbose_name_plural = 'weekly report history'
+
+    def __str__(self):
+        saturday = self.week_start + timedelta(days=5)
+        return f'{self.week_start:%d %b} – {saturday:%d %b %Y}'

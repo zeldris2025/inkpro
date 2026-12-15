@@ -17,6 +17,9 @@ from .models import (
     ServiceCategory,
     UrgentFee,
     WeeklyReport,
+    WeeklySummaryLog,
+    WeeklySummaryRecipient,
+    WeeklySummarySchedule,
 )
 
 
@@ -287,6 +290,125 @@ class WeeklyReportAdmin(admin.ModelAdmin):
     list_display = ('__str__', 'sent_at', 'attempts', 'short_error')
     readonly_fields = ('period_start', 'period_end', 'attempts', 'claimed_at', 'sent_at',
                        'recipients', 'error')
+
+    def has_add_permission(self, request):
+        return False
+
+    @admin.display(description='Error')
+    def short_error(self, obj):
+        return (obj.error[:80] + '…') if len(obj.error) > 80 else (obj.error or '—')
+
+
+# -- the Monday-to-Saturday weekly report --------------------------------------
+@admin.register(WeeklySummarySchedule)
+class WeeklySummaryScheduleAdmin(admin.ModelAdmin):
+    """The day and time the weekly report goes out. There is only ever one schedule."""
+
+    fields = ('is_enabled', 'send_day', 'send_time', 'next_send', 'next_covers')
+    readonly_fields = ('next_send', 'next_covers')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def changelist_view(self, request, extra_context=None):
+        from django.shortcuts import redirect
+
+        schedule = WeeklySummarySchedule.load()
+        return redirect(reverse('admin:main_weeklysummaryschedule_change', args=[schedule.pk]))
+
+    def response_change(self, request, obj):
+        if '_send_now' not in request.POST:
+            return super().response_change(request, obj)
+        from django.http import HttpResponseRedirect
+
+        from .weekly_report import period_label
+        from .weekly_summary import active_recipients, latest_week_start, send_summary
+
+        here = HttpResponseRedirect(request.path)
+        recipients = active_recipients()
+        if not recipients:
+            self.message_user(
+                request,
+                'Schedule saved, but the report was not sent: add an active recipient under '
+                'Weekly report recipients first.',
+                messages.WARNING,
+            )
+            return here
+        week_start = latest_week_start(obj)
+        try:
+            send_summary(week_start, recipients)
+        except Exception as exc:
+            self.message_user(
+                request, f'Schedule saved, but the report could not be sent: {exc}', messages.ERROR
+            )
+            return here
+        self.message_user(
+            request,
+            f'Schedule saved. Weekly report for {period_label(*obj.week_for(week_start))} sent to '
+            f'{", ".join(recipients)}.',
+        )
+        return here
+
+    @admin.display(description='Next report goes out')
+    def next_send(self, obj):
+        when = obj.next_send() if obj and obj.pk else None
+        if when is None:
+            return 'Never: the schedule is off.'
+        from django.utils import timezone
+
+        local = timezone.localtime(when)
+        return f'{local:%A} {local.day} {local:%B %Y} at {local:%H:%M} (Apia)'
+
+    @admin.display(description='It will cover')
+    def next_covers(self, obj):
+        when = obj.next_send() if obj and obj.pk else None
+        if when is None:
+            return '—'
+        from django.utils import timezone
+
+        from .weekly_report import period_label
+
+        return period_label(*obj.week_for(timezone.localtime(when).date()))
+
+
+@admin.register(WeeklySummaryRecipient)
+class WeeklySummaryRecipientAdmin(admin.ModelAdmin):
+    """Who gets the weekly report, on the day and time set under Weekly report schedule."""
+
+    list_display = ('email', 'name', 'is_active', 'created_at')
+    list_editable = ('is_active',)
+    search_fields = ('email', 'name')
+    actions = ['send_summary_now']
+
+    @admin.action(description='Send the latest weekly report to the selected now')
+    def send_summary_now(self, request, queryset):
+        from .weekly_report import period_label
+        from .weekly_summary import latest_week_start, send_summary
+
+        recipients = list(queryset.values_list('email', flat=True))
+        schedule = WeeklySummarySchedule.load()
+        week_start = latest_week_start(schedule)
+        try:
+            send_summary(week_start, recipients)
+        except Exception as exc:
+            self.message_user(request, f'The weekly report could not be sent: {exc}', messages.ERROR)
+            return
+        self.message_user(
+            request,
+            f'Weekly report for {period_label(*schedule.week_for(week_start))} sent to '
+            f'{", ".join(recipients)}.',
+        )
+
+
+@admin.register(WeeklySummaryLog)
+class WeeklySummaryLogAdmin(admin.ModelAdmin):
+    """A log of the weekly reports, one row per week. Rows are deleted after a week."""
+
+    list_display = ('__str__', 'sent_at', 'attempts', 'short_error')
+    readonly_fields = ('week_start', 'attempts', 'claimed_at', 'sent_at', 'recipients', 'error')
 
     def has_add_permission(self, request):
         return False

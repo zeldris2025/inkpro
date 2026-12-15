@@ -30,4 +30,9 @@ app.conf.beat_schedule = {
         # sends each report once.
         'schedule': crontab(minute='*/5'),
     },
+    'send-weekly-summary': {
+        'task': 'main.send_weekly_summary_task',
+        # Likewise for the Monday-to-Saturday weekly report.
+        'schedule': crontab(minute='*/5'),
+    },
 }

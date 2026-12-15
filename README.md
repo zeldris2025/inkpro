@@ -405,6 +405,12 @@ Sent on:
   everyone under *Admin › Report recipients*. It comes from
   `WEEKLY_REPORT_FROM_EMAIL` (`agent@ahliki.com`), shows the report as an image
   in the email body, and attaches it as a PDF and a PNG. See below.
+- **Weekly report (Monday to Saturday)** — everything from the week on one
+  page: headline figures against the week before, a day-by-day breakdown,
+  quotes won by service, payments by method, money owed and the biggest wins.
+  *Admin › Weekly report schedule* sets the day of the week and the time it
+  goes out (Mondays at 8am to start with); it goes to everyone under
+  *Admin › Weekly report recipients*, a list of its own. See below.
 
 The default `EMAIL_BACKEND` prints to the console. Switch to SMTP — or, for the
 Microsoft 365 office mailbox, to Microsoft Graph — in `.env` to send for real.
@@ -505,6 +511,23 @@ python manage.py send_weekly_report --now                 # ...to the recipients
 
 The recipients' admin page also has a "Send the latest report to the selected
 now" action.
+
+**Weekly report (Monday to Saturday)** — `main/weekly_summary.py`, separate
+from the management report, with its own *Weekly report schedule*,
+*Weekly report recipients* and *Weekly report history* in the admin. The
+schedule is a day of the week and a time (Apia). Sent on a Saturday, the report
+covers that Monday to Saturday, so pick a time after closing; sent on any other
+day, it covers the last full Monday-to-Saturday week. Sundays are never
+counted. It is sent the same way as the management report: the same scheduler
+thread or Celery beat entry, claimed once per week, retried up to three times,
+skipped if more than a day late, and from `WEEKLY_REPORT_FROM_EMAIL`.
+
+```bash
+python manage.py send_weekly_summary --save .              # write the PDF and PNG, send nothing
+python manage.py send_weekly_summary --to you@example.com  # send the latest week to you now
+python manage.py send_weekly_summary --now                 # ...to the recipients now
+python manage.py send_weekly_summary --ago 1 --save .      # the week before
+```
 
 **WeasyPrint** — needs native cairo/pango libraries. When they are missing the
 quote still goes out: the customer gets the same branded document as an HTML

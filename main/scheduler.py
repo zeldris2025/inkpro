@@ -1,4 +1,4 @@
-"""A small in-process scheduler for the management report.
+"""A small in-process scheduler for the scheduled reports.
 
 App Service runs gunicorn and nothing else: there is no Celery beat and no
 cron. ``start_scheduler`` (called from ``inkpro.wsgi``) starts a daemon thread
@@ -44,12 +44,15 @@ def check_once():
     from django.db import close_old_connections
 
     from .weekly_report import send_report_if_due
+    from .weekly_summary import send_summary_if_due
 
     close_old_connections()
     try:
-        send_report_if_due()
-    except Exception:
-        logger.exception('Report schedule check failed.')
+        for send_if_due in (send_report_if_due, send_summary_if_due):
+            try:
+                send_if_due()
+            except Exception:
+                logger.exception('Report schedule check failed (%s).', send_if_due.__name__)
     finally:
         close_old_connections()
 

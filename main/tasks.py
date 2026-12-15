@@ -161,3 +161,12 @@ def send_weekly_report_task():
 
     row = send_report_if_due()
     return str(row) if row else None
+
+
+@_task
+def send_weekly_summary_task():
+    """Every few minutes under Celery beat: send the Monday-to-Saturday report if it is due."""
+    from .weekly_summary import send_summary_if_due
+
+    row = send_summary_if_due()
+    return str(row) if row else None

@@ -68,6 +68,12 @@ DEFAULT_COPY = {
         'intro': 'Here’s how {period} went. The full report is attached as a PDF and an image.',
         'outro': '',
     },
+    EmailTemplate.WEEKLY_SUMMARY: {
+        'subject': 'InkPro weekly report: {period}',
+        'intro': 'Here’s the week from Monday to Saturday, {period}. The full report is '
+                 'attached as a PDF and an image.',
+        'outro': '',
+    },
     EmailTemplate.PAYMENT_REMINDER: {
         'subject': 'Friendly reminder: invoice {invoice_no}',
         'intro': 'Hi {name}, invoice {invoice_no} is still showing as outstanding.',

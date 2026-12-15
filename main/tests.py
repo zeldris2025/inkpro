@@ -4060,6 +4060,154 @@ class WeeklyReportTests(TestCase):
             self.assertFalse(scheduler_enabled({'WEBSITE_SITE_NAME': 'inkpro'}))
 
 
+class WeeklySummaryTests(TestCase):
+    """The Monday-to-Saturday weekly report: its schedule, what it covers, and sending it once."""
+
+    def setUp(self):
+        from datetime import time
+
+        from main.models import WeeklySummaryRecipient, WeeklySummarySchedule
+
+        WeeklySummaryRecipient.objects.create(email='owner@example.com', name='Owner')
+        WeeklySummaryRecipient.objects.create(email='off@example.com', is_active=False)
+        # Saturdays at 5pm.
+        WeeklySummarySchedule.objects.create(pk=1, send_day=5, send_time=time(17, 0))
+
+    @staticmethod
+    def at(*args):
+        from datetime import datetime
+
+        return timezone.make_aware(datetime(*args))
+
+    @staticmethod
+    def schedule(**changes):
+        from main.models import WeeklySummarySchedule
+
+        schedule = WeeklySummarySchedule.load()
+        for name, value in changes.items():
+            setattr(schedule, name, value)
+        schedule.save()
+        return schedule
+
+    def test_it_always_covers_monday_to_saturday(self):
+        from datetime import date
+
+        from main.models import WeeklySummarySchedule
+
+        week = WeeklySummarySchedule.week_for
+        # Sent on Saturday 12 Dec: that week, Mon 7 to Sat 12 (end is the Sunday after).
+        self.assertEqual(week(date(2026, 12, 12)), (date(2026, 12, 7), date(2026, 12, 13)))
+        # Sent on Sunday or Monday: the week just gone.
+        self.assertEqual(week(date(2026, 12, 13)), (date(2026, 12, 7), date(2026, 12, 13)))
+        self.assertEqual(week(date(2026, 12, 14)), (date(2026, 12, 7), date(2026, 12, 13)))
+        # Sent midweek: the last full Monday-to-Saturday week.
+        self.assertEqual(week(date(2026, 12, 10)), (date(2026, 11, 30), date(2026, 12, 6)))
+
+    def test_due_on_the_chosen_day_and_time_for_a_day(self):
+        from datetime import date
+
+        schedule = self.schedule()
+        self.assertIsNone(schedule.due_day(self.at(2026, 12, 12, 16, 59)))
+        self.assertEqual(schedule.due_day(self.at(2026, 12, 12, 17, 0)), date(2026, 12, 12))
+        self.assertEqual(schedule.due_day(self.at(2026, 12, 13, 16, 59)), date(2026, 12, 12))
+        self.assertIsNone(schedule.due_day(self.at(2026, 12, 13, 17, 1)))
+        self.assertEqual(timezone.localtime(schedule.next_send(self.at(2026, 12, 12, 17, 0))),
+                         self.at(2026, 12, 19, 17, 0))
+        self.assertIsNone(self.schedule(is_enabled=False).due_day(self.at(2026, 12, 12, 17, 5)))
+
+        monday = self.schedule(is_enabled=True, send_day=0)
+        self.assertEqual(monday.due_day(self.at(2026, 12, 14, 17, 30)), date(2026, 12, 14))
+        self.assertEqual(timezone.localtime(monday.next_send(self.at(2026, 12, 10, 9))),
+                         self.at(2026, 12, 14, 17, 0))
+
+    def test_it_goes_once_to_the_active_recipients_only(self):
+        from main.weekly_summary import send_summary_if_due
+
+        mail.outbox = []
+        row = send_summary_if_due(self.at(2026, 12, 12, 17, 5))
+        self.assertIsNotNone(row)
+        self.assertEqual(str(row), '07 Dec – 12 Dec 2026')
+        self.assertIsNone(send_summary_if_due(self.at(2026, 12, 12, 17, 10)))
+        self.assertEqual(len(mail.outbox), 1)
+        message = mail.outbox[0]
+        self.assertEqual(message.to, ['owner@example.com'])
+        self.assertEqual(message.subject, 'InkPro weekly report: 7 – 12 Dec 2026')
+        names = [part.get_filename() for part in message.attachments if hasattr(part, 'get_filename')]
+        names += [part[0] for part in message.attachments if isinstance(part, tuple)]
+        self.assertIn('inkpro-weekly-report-2026-12-07.pdf', names)
+
+    def test_nothing_is_claimed_without_recipients(self):
+        from main.models import WeeklySummaryLog, WeeklySummaryRecipient
+        from main.weekly_summary import send_summary_if_due
+
+        WeeklySummaryRecipient.objects.update(is_active=False)
+        self.assertIsNone(send_summary_if_due(self.at(2026, 12, 12, 17, 5)))
+        self.assertFalse(WeeklySummaryLog.objects.exists())
+
+    def test_it_counts_monday_to_saturday_and_nothing_on_sunday(self):
+        from datetime import date
+
+        from main.models import Customer, Payment, QuoteItem, ServiceCategory
+        from main.weekly_summary import build_summary, render
+
+        banners = ServiceCategory.objects.create(name='Banners', slug='banners')
+        won = Quote.objects.create(guest_name='Apia Fisheries', status=Quote.ACCEPTED, total=Decimal('1150'))
+        QuoteItem.objects.create(quote=won, category=banners, description='Banner', unit_price=Decimal('1000'))
+        Quote.objects.filter(pk=won.pk).update(responded_at=self.at(2026, 12, 9, 10),
+                                               submitted_at=self.at(2026, 12, 7, 9))
+        sunday = Quote.objects.create(guest_name='Late', status=Quote.ACCEPTED, total=Decimal('500'))
+        Quote.objects.filter(pk=sunday.pk).update(responded_at=self.at(2026, 12, 13, 10))
+        invoice = Invoice.objects.create(client_name='Apia Fisheries', invoice_amount=Decimal('1150'),
+                                         date=date(2026, 12, 9))
+        Payment(invoice=invoice, amount=Decimal('400'), date=date(2026, 12, 12), method=Invoice.CARD).record()
+        Payment(invoice=invoice, amount=Decimal('50'), date=date(2026, 12, 13)).record()
+        Customer.objects.create(name='New')
+
+        summary = build_summary(date(2026, 12, 7))
+        self.assertEqual(summary.period, '7 – 12 Dec 2026')
+        self.assertEqual(summary.this['requests'], 1)
+        self.assertEqual(summary.this['accepted_count'], 1)
+        self.assertEqual(summary.this['accepted_value'], Decimal('1150'))
+        self.assertEqual(summary.this['invoiced_value'], Decimal('1150'))
+        self.assertEqual(summary.this['payments_value'], Decimal('400'))
+        self.assertEqual([d['day'].strftime('%a') for d in summary.days],
+                         ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'])
+        self.assertEqual(summary.days[2]['accepted_value'], Decimal('1150'))
+        self.assertEqual(summary.days[5]['payments_value'], Decimal('400'))
+        self.assertEqual(summary.by_service, [('Banners', Decimal('1000.00'), 1)])
+        self.assertEqual(summary.by_method, [('Card', Decimal('400.00'), 1)])
+        self.assertEqual([q.pk for q in summary.top_wins], [won.pk])
+        pdf, png = render(summary)
+        self.assertTrue(pdf.startswith(b'%PDF') and png.startswith(b'\x89PNG'))
+
+    def test_schedule_admin_sets_day_and_time_and_can_send_now(self):
+        from main.models import WeeklySummaryRecipient, WeeklySummarySchedule
+
+        mail.outbox = []
+        admin_user = User.objects.create_superuser('boss', 'boss@example.com', 'pw')
+        self.client.force_login(admin_user)
+        response = self.client.get(reverse('admin:main_weeklysummaryschedule_changelist'))
+        self.assertRedirects(response, reverse('admin:main_weeklysummaryschedule_change', args=[1]))
+        url = reverse('admin:main_weeklysummaryschedule_change', args=[1])
+        page = self.client.get(url)
+        self.assertContains(page, 'Next report goes out')
+        self.assertContains(page, 'Saturday')
+
+        self.client.post(url, {'is_enabled': 'on', 'send_day': '0', 'send_time': '07:30', '_save': '1'})
+        schedule = WeeklySummarySchedule.load()
+        self.assertEqual((schedule.send_day, schedule.send_time.strftime('%H:%M')), (0, '07:30'))
+
+        form = {'is_enabled': 'on', 'send_day': '0', 'send_time': '07:30', '_send_now': '1'}
+        WeeklySummaryRecipient.objects.update(is_active=False)
+        response = self.client.post(url, form, follow=True)
+        self.assertContains(response, 'add an active recipient')
+        self.assertEqual(len(mail.outbox), 0)
+        WeeklySummaryRecipient.objects.filter(email='owner@example.com').update(is_active=True)
+        response = self.client.post(url, form, follow=True)
+        self.assertContains(response, 'sent to owner@example.com')
+        self.assertEqual(mail.outbox[0].to, ['owner@example.com'])
+
+
 class GraphSenderAndInlineImageTests(TestCase):
     def test_a_message_can_ask_for_its_own_mailbox(self):
         from django.core.mail import EmailMessage
