@@ -1561,6 +1561,83 @@ class WebGLLayerTests(TestCase):
                 self.assertTrue((static_dir / path).exists())
 
 
+class ServiceShowcaseTests(TestCase):
+    """The homepage's service cards, their 3D views and the picks they pass on."""
+
+    def setUp(self):
+        for index, (slug, name) in enumerate([
+            ('heat-press', 'Heat Press'), ('names-numbers', 'Names'), ('banner-prints', 'Banners'),
+            ('sticker-prints', 'Stickers'), ('small-format-stickers', 'Labels'),
+            ('vehicle-decals', 'Vehicle Decals'), ('one-way-vision', 'One-Way'),
+            ('canvas-prints', 'Canvas'), ('pull-up-banners', 'Pull-Ups'), ('mystery', 'Mystery'),
+        ]):
+            category = ServiceCategory.objects.create(name=name, slug=slug, display_order=index)
+            PricingRule.objects.create(category=category, name='Standard', base_price=10)
+
+    def config(self, response):
+        body = response.content.decode()
+        match = re.search(r'<script id="showcase-config" type="application/json">(.*?)</script>', body, re.S)
+        self.assertIsNotNone(match)
+        return json.loads(match.group(1))
+
+    def test_every_active_service_gets_a_card(self):
+        response = self.client.get(reverse('home'))
+        for category in ServiceCategory.objects.all():
+            with self.subTest(slug=category.slug):
+                self.assertContains(response, f'data-showcase-item="{category.slug}"')
+                self.assertContains(response, f'data-showcase-view="{category.slug}"')
+
+    def test_each_service_is_matched_to_its_scene(self):
+        scenes = {s['slug']: s['scene'] for s in self.config(self.client.get(reverse('home')))['services']}
+        self.assertEqual(scenes['heat-press'], 'tees')
+        self.assertEqual(scenes['vehicle-decals'], 'car')
+        # A service the showcase does not know still gets a card, on the plain scene.
+        self.assertEqual(scenes['mystery'], 'card')
+
+    def test_the_car_model_is_served_from_static(self):
+        from django.conf import settings
+
+        config = self.config(self.client.get(reverse('home')))
+        self.assertTrue(config['car'].endswith('models/car.glb'))
+        glb = (settings.STATICFILES_DIRS[0] / 'models' / 'car.glb').read_bytes()
+        self.assertEqual(glb[:4], b'glTF')
+        self.assertIn(b'KHR_mesh_quantization', glb[:200000])
+
+    def test_quote_this_starts_the_brief_with_the_picks(self):
+        url = reverse('quote_configure', args=['vehicle-decals'])
+        page = self.client.get(url, {'brief': 'From the homepage preview: Wrap colour: Racing red'})
+        self.assertContains(page, 'Wrap colour: Racing red</textarea>')
+
+    def test_the_brief_parameter_is_escaped_and_capped(self):
+        url = reverse('quote_configure', args=['vehicle-decals'])
+        page = self.client.get(url, {'brief': '<script>alert(1)</script>' + 'x' * 1000})
+        self.assertNotContains(page, '<script>alert(1)')
+        self.assertContains(page, '&lt;script&gt;')
+        brief = re.search(r'<textarea name="customer_brief"[^>]*>(.*?)</textarea>', page.content.decode(), re.S)
+        self.assertLessEqual(len(brief.group(1).strip()), 600)
+
+    def test_the_3d_is_imported_not_loaded_up_front(self):
+        response = self.client.get(reverse('home'))
+        self.assertContains(response, 'js/showcase.js')
+        self.assertNotContains(response, '<script src="/static/js/showcase3d.js"')
+        self.assertContains(response, 'window.SHOWCASE_MODULE')
+
+
+class SmoothScrollTests(TestCase):
+    """Lenis eases scrolling on the public site only."""
+
+    def test_public_pages_load_lenis(self):
+        for name in ('home', 'services', 'about', 'gallery', 'contact', 'quote_builder'):
+            with self.subTest(view=name):
+                self.assertContains(self.client.get(reverse(name)), 'lenis.min.js')
+
+    def test_staff_pages_keep_native_scrolling(self):
+        from django.template.loader import render_to_string
+
+        html = render_to_string('main/staff/base_staff.html', {'request': RequestFactory().get('/staff/')})
+        self.assertNotIn('lenis.min.js', html)
+
+
 class CategoryImageTests(TestCase):
     """Product photography imported from the rate card PDF."""
 

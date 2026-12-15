@@ -31,6 +31,7 @@ tailwind.config = {
   },
 };
 </script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lenis@1.3.30/dist/lenis.css">
 <link rel="stylesheet" href="{% static 'css/inkpro.css' %}">
 <script src="https://cdn.jsdelivr.net/npm/htmx.org@1.9.12/dist/htmx.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js" defer></script>
@@ -57,6 +58,13 @@ When the announcement bar is showing, the fixed header starts just below it
 and rides up with the page until the bar has scrolled away: top = bar height
 minus scroll, never below zero. `bar` is 0 when there is no bar or it has been
 dismissed, which leaves the header exactly where it always was.
+`y` stops
+updating once the bar is gone, so scrolling the rest of the page does not
+restyle the header on every frame.
+
+No backdrop blur once scrolled: the bar is 95% opaque, so the blur was all
+but invisible, and blurring whatever scrolls beneath it is redone on every
+frame, which made scrolling stutter.
 {% endcomment %}
 <header x-data="{
           open: false,
@@ -72,9 +80,9 @@ dismissed, which leaves the header exactly where it always was.
         :style="bar ? 'top:' + Math.max(0, bar - y) + 'px' : ''"
         @resize.window="measure()"
         @announce-changed.window="measure()"
-        @scroll.window="scrolled = window.scrollY > 40; y = window.scrollY"
+        @scroll.window.passive="scrolled = window.scrollY > 40; if (bar) y = Math.min(window.scrollY, bar)"
         :class="scrolled
-          ? 'border-white/10 bg-ink-black/95 shadow-lg shadow-black/50 backdrop-blur'
+          ? 'border-white/10 bg-ink-black/95 shadow-lg shadow-black/50'
           : 'border-transparent bg-transparent'"
         class="fixed inset-x-0 top-0 z-50 border-b transition-[background-color,border-color,box-shadow] duration-300">
   {% comment %}
@@ -200,6 +208,11 @@ dismissed, which leaves the header exactly where it always was.
 
 <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/ScrollTrigger.min.js"></script>
+{% comment %}
+Smooth scrolling for the public site. Staff pages override this block to empty
+and keep native scrolling: eased scrolling feels wrong in forms and tables.
+{% endcomment %}
+{% block smooth_scroll %}<script src="https://cdn.jsdelivr.net/npm/lenis@1.3.30/dist/lenis.min.js"></script>{% endblock %}
 <script src="{% static 'js/inkpro.js' %}" defer></script>
 {% block scripts %}{% endblock %}
 </body>

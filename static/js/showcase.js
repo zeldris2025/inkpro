@@ -1,0 +1,126 @@
+/* Homepage service showcase: the service cards' choices, and when to bring
+ * in the 3D views.
+ *
+ * Talks to the 3D module (showcase3d.js) only through window events, so the
+ * page works the same whether or not the module ever loads:
+ *
+ *   showcase:pick        {slug, key, value}         a choice made in a card
+ *   showcase:stage-pick  {slug, key, value, label}  a choice made in a 3D view
+ *                                                   (a tee tapped on the rail)
+ *
+ * Loaded in <head>, before Alpine's deferred script, so the component is
+ * registered by the time Alpine walks the page.
+ */
+(function () {
+  'use strict';
+
+  document.addEventListener('alpine:init', function () {
+    window.Alpine.data('showcaseItem', function (state) {
+      return {
+        slug: state.slug,
+        picks: state.picks,
+        labels: state.labels,
+        names: state.names,
+
+        init: function () {
+          var self = this;
+          window.addEventListener('showcase:stage-pick', function (event) {
+            var d = event.detail;
+            if (d.slug !== self.slug) return;
+            self.picks[d.key] = d.value;
+            self.labels[d.key] = d.label;
+          });
+        },
+
+        pick: function (key, value, label) {
+          this.picks[key] = value;
+          this.labels[key] = label;
+          window.dispatchEvent(new CustomEvent('showcase:pick', {
+            detail: { slug: this.slug, key: key, value: value },
+          }));
+        },
+
+        /** The quote builder for this service, with the picks as its brief. */
+        quoteUrl: function () {
+          var base = this.$root.dataset.quoteUrl;
+          var self = this;
+          var parts = Object.keys(this.picks)
+            .filter(function (key) { return String(self.labels[key] || '').trim(); })
+            .map(function (key) { return self.names[key] + ': ' + self.labels[key]; });
+          if (!parts.length) return base;
+          return base + '?brief=' + encodeURIComponent('From the homepage preview: ' + parts.join('; '));
+        },
+      };
+    });
+  });
+
+  /** Reasons to keep the photos rather than load WebGL. Mirrors the hero
+   * layer's gate (inkpro3d-loader.js), minus reduced motion: the showcase
+   * is driven by the visitor, and with reduced motion its scenes simply hold
+   * still instead of swaying and spinning. */
+  function decline() {
+    var connection = navigator.connection || {};
+    if (connection.saveData) return 'save-data';
+    if (/(^|-)2g$/.test(connection.effectiveType || '')) return 'slow-network';
+    if (navigator.deviceMemory && navigator.deviceMemory < 2) return 'low-memory';
+    try {
+      var probe = document.createElement('canvas');
+      var gl = probe.getContext('webgl2') || probe.getContext('webgl');
+      if (!gl) return 'no-webgl';
+    } catch (error) {
+      return 'webgl-probe-failed';
+    }
+    return null;
+  }
+
+  function quality() {
+    var coarse = window.matchMedia('(pointer: coarse)').matches;
+    var small = Math.min(window.innerWidth, window.innerHeight) < 820;
+    var modest = (navigator.deviceMemory || 8) < 8 || (navigator.hardwareConcurrency || 8) < 6;
+    return (coarse && small) || modest ? 'low' : 'high';
+  }
+
+  function boot(root) {
+    var reason = decline();
+    if (reason || !window.SHOWCASE_MODULE) {
+      root.setAttribute('data-3d', 'skipped:' + (reason || 'no-module'));
+      return;
+    }
+    var config = JSON.parse(document.getElementById('showcase-config').textContent);
+    root.setAttribute('data-3d', 'loading');
+    import(window.SHOWCASE_MODULE)
+      .then(function (module) {
+        module.init({
+          root: root,
+          config: config,
+          quality: quality(),
+        });
+        root.setAttribute('data-3d', 'ready');
+      })
+      .catch(function (error) {
+        // Keep the photos. A CDN hiccup must never cost a visitor the page.
+        root.setAttribute('data-3d', 'failed');
+        if (window.console) console.warn('Showcase 3D unavailable:', error);
+      });
+  }
+
+  function init() {
+    var root = document.querySelector('[data-showcase]');
+    if (!root) return;
+    if (!('IntersectionObserver' in window)) return; // photos only
+    // Fetch three.js only once the section is getting close.
+    var near = new IntersectionObserver(function (entries) {
+      if (entries.some(function (entry) { return entry.isIntersecting; })) {
+        near.disconnect();
+        boot(root);
+      }
+    }, { rootMargin: '600px 0px' });
+    near.observe(root);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();

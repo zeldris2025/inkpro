@@ -364,8 +364,10 @@ export function init(options) {
         start: 'top center',
         end: 'bottom center',
         // Frame-accurate sync with the scrollbar, with a touch of smoothing so
-        // a flung trackpad does not read as a jump cut.
-        scrub: low ? true : 0.4,
+        // a flung trackpad does not read as a jump cut. When Lenis is running
+        // the scroll itself is already eased, and smoothing it again here
+        // makes the scene lag behind the page.
+        scrub: low || window.inkLenis ? true : 0.4,
         onUpdate(self) {
           activate(stage);
           activeProgress = self.progress;

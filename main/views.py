@@ -1,5 +1,7 @@
 """Public marketing site, the quote wizard and the customer account area."""
 
+import json
+
 from django.contrib import messages
 from django.conf import settings
 from django.contrib.auth import login
@@ -8,6 +10,7 @@ from django.contrib.auth.decorators import login_required
 from django.db.models import Count, Prefetch, Q, Sum
 from django.http import HttpResponse, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
+from django.templatetags.static import static
 from django.urls import reverse_lazy
 from django.views.decorators.http import require_POST
 
@@ -34,6 +37,7 @@ from .models import (
     UrgentFee,
 )
 from .permissions import CUSTOMER_GROUP
+from .showcase import hero_prices, showcase_items, stage_config_script
 from .tasks import (
     notify_staff_quote_response_task,
     run_task,
@@ -54,11 +58,22 @@ def active_categories():
 # --- marketing --------------------------------------------------------------
 def home(request):
     stats = Invoice.objects.aggregate(invoiced=Sum('invoice_amount'), jobs=Count('id'))
+    categories = list(active_categories())
+    showcase = showcase_items(categories)
+    prices = hero_prices(categories)
     return render(
         request,
         'main/home.html',
         {
-            'categories': active_categories()[:6],
+            'categories': categories,
+            'showcase': showcase,
+            'hero_prices': prices,
+            'hero_prices_json': json.dumps(prices),
+            'showcase_config': stage_config_script(
+                showcase,
+                logo_url=static('img/inkpro-logo-on-dark.png'),
+                car_url=static('models/car.glb'),
+            ),
             'stats': {
                 # Floors keep the marketing counters from reading as "0 jobs"
                 # on a site that has only just gone live.
@@ -170,8 +185,14 @@ def quote_configure(request, slug):
     """Steps 2-3 — choose an option, size it, set quantity, attach artwork."""
     category = get_object_or_404(ServiceCategory, slug=slug, is_active=True)
     quote = get_draft_quote(request)
+    # The homepage showcase sends the visitor's picks (colour, finish, a
+    # name for the back of a jersey) as ?brief=, to start the brief with.
+    brief = request.GET.get('brief', '').strip()[:500]
     form = QuoteItemForm(
-        request.POST or None, request.FILES or None, category=category
+        request.POST or None,
+        request.FILES or None,
+        category=category,
+        initial={'customer_brief': brief} if brief else None,
     )
 
     if request.method == 'POST' and form.is_valid():

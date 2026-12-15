@@ -135,7 +135,50 @@
       }, '-=0.8');
   }
 
+  /* Smooth scrolling (Lenis), public pages only: staff templates do not load
+   * the library, so `window.Lenis` is missing there and this is a no-op.
+   *
+   * Lenis eases the real window scroll, so `window.scrollY`, Alpine's
+   * @scroll.window and ScrollTrigger all keep working; GSAP's ticker drives
+   * it so ScrollTrigger reads the eased position on the same frame. The page
+   * is exposed as `window.inkLenis` for the lightbox (stop/start) and the 3D
+   * layer (which skips its own smoothing when Lenis is present). */
+  function initSmoothScroll() {
+    if (typeof Lenis === 'undefined' || reduced) return;
+
+    // CSS smooth scrolling fights Lenis; staff pages keep the class.
+    document.documentElement.classList.remove('scroll-smooth');
+
+    var hasGsap = typeof gsap !== 'undefined';
+    // lerp: the share of the remaining distance covered each frame. 0.1 (the
+    // default) read as lag on long pages; this still glides but keeps up.
+    var lenis = new Lenis({ lerp: 0.14, wheelMultiplier: 1, autoRaf: !hasGsap });
+    window.inkLenis = lenis;
+
+    if (hasGsap) {
+      gsap.ticker.add(function (time) { lenis.raf(time * 1000); });
+      gsap.ticker.lagSmoothing(0);
+      if (typeof ScrollTrigger !== 'undefined') lenis.on('scroll', ScrollTrigger.update);
+    }
+
+    // In-page links glide to their target, clear of the fixed header, and
+    // still move keyboard focus there (the skip link depends on that).
+    document.addEventListener('click', function (event) {
+      var link = event.target.closest('a[href^="#"]');
+      if (!link || link.getAttribute('href').length < 2) return;
+      var target = document.getElementById(decodeURIComponent(link.getAttribute('href').slice(1)));
+      if (!target) return;
+      event.preventDefault();
+      var header = document.querySelector('header');
+      lenis.scrollTo(target, { offset: header ? -header.offsetHeight : 0 });
+      if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+      target.focus({ preventScroll: true });
+      history.pushState(null, '', link.getAttribute('href'));
+    });
+  }
+
   function init() {
+    initSmoothScroll();
     initReveals();
     initCounters();
     initSplatter();
@@ -150,6 +193,7 @@
 
   // Re-run reveals for content HTMX swaps in after the initial load.
   document.body && document.body.addEventListener('htmx:afterSwap', function () {
+    if (window.inkLenis) window.inkLenis.resize();
     if (typeof ScrollTrigger !== 'undefined') ScrollTrigger.refresh();
   });
 })();
