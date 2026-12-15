@@ -25,6 +25,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
@@ -644,16 +645,31 @@ function bottleScene(ctx, service) {
 }
 
 /** The car's file, fetched and parsed once for the page: the hero and the
- * card each take a copy (geometry and textures shared), so the 6.9 MB model
- * is decoded once, not twice. */
+ * card each take a copy (geometry and textures shared), so the model is
+ * decoded once, not twice. It is meshopt-compressed with WebP textures (see
+ * static/models/README.md), hence the decoder. showcase.js starts the
+ * download as the page opens (window.inkCarFile); if that failed or never
+ * ran, the loader fetches it itself. */
 let carFile = null;
+const carProgress = new Set();
 function loadCar(url, progress) {
+  if (progress) carProgress.add(progress);
   if (!carFile) {
-    carFile = new Promise((resolve, reject) => {
-      new GLTFLoader().load(url, resolve, (event) => {
-        if (event.total) progress(event.loaded / event.total);
+    const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+    const fetchItself = () => new Promise((resolve, reject) => {
+      loader.load(url, resolve, (event) => {
+        if (event.total) carProgress.forEach((report) => report(event.loaded / event.total));
       }, reject);
     });
+    const early = window.inkCarFile;
+    carFile = early
+      ? early.then(
+        (bytes) => new Promise((resolve, reject) => {
+          loader.parse(bytes, url.slice(0, url.lastIndexOf('/') + 1), resolve, reject);
+        }),
+        fetchItself,
+      )
+      : fetchItself();
   }
   return carFile;
 }
@@ -1154,6 +1170,11 @@ const BUILDERS = {
 // ===========================================================================
 
 export function init({ root, config, quality = 'high' }) {
+  // Decode the car now, while the page settles, so it is ready by the time
+  // its card or its turn in the hero comes up.
+  if (config.car && config.services.some((s) => s.scene === 'car')) {
+    loadCar(config.car).catch(() => {}); // its scene reports a failure itself
+  }
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   // 1.5x is sharp on a retina screen at well under half the pixels of 2x.
   // Lowered to 1 at run time if the device cannot keep up (see loop()).

@@ -73,6 +73,33 @@
     return null;
   }
 
+  /** decline(), asked once: its WebGL probe costs a context each time. */
+  var declined;
+  function declineOnce() {
+    if (declined === undefined) declined = decline();
+    return declined;
+  }
+
+  /** The car (Vehicle Decals) is by far the biggest download on the page, so
+   * it is fetched as soon as the page is read, alongside everything else,
+   * rather than when its card or its turn in the hero comes up.
+   * showcase3d.js picks the bytes up from window.inkCarFile. A plain fetch,
+   * not a <link rel="preload">: a preload would hold up the page's load
+   * event, and with it the rest of the 3D. */
+  function prefetchCar() {
+    if (window.inkCarFile || declineOnce()) return;
+    var script = document.getElementById('showcase-config');
+    if (!script || !window.fetch) return;
+    var config = JSON.parse(script.textContent);
+    var wanted = config.car && (config.services || []).some(function (s) { return s.scene === 'car'; });
+    if (!wanted) return;
+    window.inkCarFile = fetch(config.car).then(function (response) {
+      if (!response.ok) throw new Error('car.glb: HTTP ' + response.status);
+      return response.arrayBuffer();
+    });
+    window.inkCarFile.catch(function () {}); // the 3D falls back to loading it itself
+  }
+
   function quality() {
     var coarse = window.matchMedia('(pointer: coarse)').matches;
     var small = Math.min(window.innerWidth, window.innerHeight) < 820;
@@ -81,7 +108,7 @@
   }
 
   function boot(root) {
-    var reason = decline();
+    var reason = declineOnce();
     var hero = document.querySelector('[data-hero-stage]');
     if (reason || !window.SHOWCASE_MODULE) {
       root.setAttribute('data-3d', 'skipped:' + (reason || 'no-module'));
@@ -111,6 +138,7 @@
     var root = document.querySelector('[data-showcase]');
     if (!root) return;
     if (!('IntersectionObserver' in window)) return; // photos only
+    prefetchCar();
     // The hero at the top shows the same scenes: with it on the page, fetch
     // three.js as soon as the page has loaded. (The cards' scenes are still
     // each built only as they come near.)

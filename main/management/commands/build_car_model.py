@@ -14,6 +14,10 @@ rewrites it into ``static/models/car.glb``:
 
 Positions and indices are untouched, so the shape is exactly the original.
 
+The site serves the result after a second pass through gltfpack (meshopt
+geometry, WebP textures; 6.9 MB down to 2.0 MB). The command is in
+``static/models/README.md``; run it after this one.
+
     python manage.py build_car_model                  # downloads the source
     python manage.py build_car_model --source CarConcept.glb
 """
@@ -217,6 +221,7 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(
             f'Wrote {target} ({len(glb) / 1e6:.1f} MB, from {len(raw) / 1e6:.1f} MB)'
         ))
+        self.stdout.write('Now compress it with gltfpack: see static/models/README.md.')
 
     def plate(self, Image):
         """A 512x128 number plate: the on-dark InkPro logo centred on black."""
