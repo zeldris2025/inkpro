@@ -1,7 +1,5 @@
 """Public marketing site, the quote wizard and the customer account area."""
 
-import json
-
 from django.contrib import messages
 from django.conf import settings
 from django.contrib.auth import login
@@ -37,7 +35,7 @@ from .models import (
     UrgentFee,
 )
 from .permissions import CUSTOMER_GROUP
-from .showcase import hero_prices, showcase_items, stage_config_script
+from .showcase import hero_items, hero_items_script, showcase_items, stage_config_script
 from .tasks import (
     notify_staff_quote_response_task,
     run_task,
@@ -60,15 +58,15 @@ def home(request):
     stats = Invoice.objects.aggregate(invoiced=Sum('invoice_amount'), jobs=Count('id'))
     categories = list(active_categories())
     showcase = showcase_items(categories)
-    prices = hero_prices(categories)
+    hero = hero_items(categories)
     return render(
         request,
         'main/home.html',
         {
             'categories': categories,
             'showcase': showcase,
-            'hero_prices': prices,
-            'hero_prices_json': json.dumps(prices),
+            'hero_items': hero,
+            'hero_items_json': hero_items_script(hero),
             'showcase_config': stage_config_script(
                 showcase,
                 logo_url=static('img/inkpro-logo-on-dark.png'),

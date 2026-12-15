@@ -71,7 +71,7 @@ quote.
     <div class="mt-14 space-y-8 sm:space-y-10" data-showcase>
       {% for item in showcase %}
       {% with category=item.category %}
-      <article class="showcase-card reveal" data-showcase-item="{{ category.slug }}"
+      <article class="showcase-card reveal" id="service-{{ category.slug }}" data-showcase-item="{{ category.slug }}"
                x-data="showcaseItem({{ item.state }})"
                data-quote-url="{% url 'quote_configure' category.slug %}">
         <div class="grid lg:grid-cols-2 {% if forloop.counter|divisibleby:2 %}lg:[&>*:first-child]:order-2{% endif %}">

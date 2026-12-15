@@ -1,26 +1,50 @@
 {% comment %}
 The 3D showroom hero, from the inkpro3d package (its home.html, hero section).
-A 3D t-shirt, van and pull-up banner take turns about every six seconds,
-drawn by static/inkpro3d/inkpro3d.js on the #gl canvas at the end of the page.
+It turns through every active service on the rate card, in the rate card's
+order, about every six seconds: each one's 3D model, drawn by
+static/inkpro3d/inkpro3d.js on the #gl canvas at the end of the page, with its
+name and price exactly as the service cards below show them, a link to its card
+and one to its quote. hero_items comes from main/showcase.py; a new service
+gets a poster with its name until it has a model of its own.
 
-Changes from the package: the quote links point at the quote builder; the
-three prices come from the rate card (hero_prices, from the home view); the
-launch-offer marquee sits under the heading when it is switched on; data-scene
-keeps the optional scroll-driven layer (ENABLE_3D_HERO) working. Styles are
-scoped under .ink3d (static/inkpro3d/inkpro3d.css).
+The side panel is rendered here, so its first service, links and buttons work
+before, and without, the 3D: the script only moves them on. Hovering or
+focusing it pauses the turning; so does prefers-reduced-motion, for good.
+
+Other changes from the package: the quote button points at the quote builder;
+the launch-offer marquee sits under the heading when it is switched on;
+data-scene keeps the optional scroll-driven layer (ENABLE_3D_HERO) working.
+Styles are scoped under .ink3d (static/inkpro3d/inkpro3d.css).
 {% endcomment %}
 <div class="ink3d">
-<section class="hb" id="top" data-scene="press">
-  <div class="stage" data-view="heroB"><span class="hint" style="top:28px;bottom:auto">Drag to spin</span></div>
+<section class="hb" id="top" data-scene="press" aria-label="Our services in 3D">
+  <div class="stage" data-view="heroB"><span class="hint" style="top:28px;bottom:auto">Drag to turn</span></div>
   <div class="hb-copy wrap">
     <div class="hb-panel">
       <div class="pills"><span>Same-day printing available</span></div>
       <h1>Think ink.<br>Think pro.</h1>
       {% if LAUNCH_PROMO_ENABLED %}{% include "main/partials/_marquee.html" %}{% endif %}
-      <p>Tees, vehicle decals, banners, stickers and canvas, printed in Samoa. Every product is live in 3D.</p>
-      <div class="ctas"><a class="btn hot" href="#services">Explore in 3D</a><a class="btn" href="{% url 'quote_builder' %}">Build your quote</a></div>
+      <p>Everything we print, from team tees to full vehicle wraps, made here in Samoa. Turn each one in 3D, then see your price as you build your quote.</p>
+      <div class="ctas"><a class="btn hot" href="#services">Explore our services</a><a class="btn" href="{% url 'quote_builder' %}">Build your quote</a></div>
     </div>
-    <div class="hb-side"><div class="hb-prod"><span id="hb-n">Custom tees</span><b id="hb-p">{{ hero_prices.0 }}</b></div><div class="dots" id="hb-dots" data-prices="{{ hero_prices_json }}"></div></div>
+    {% if hero_items %}{% with first=hero_items.0 %}
+    <div class="hb-side" id="hb-side">
+      <div class="hb-count" aria-hidden="true"><span id="hb-i">01</span> / {{ hero_items|length|stringformat:"02d" }}</div>
+      <div class="hb-prod" id="hb-prod">
+        <span class="hb-name" id="hb-n">{{ first.name }}</span>
+        <b id="hb-p">{{ first.price }}</b>
+      </div>
+      <div class="hb-links">
+        <a id="hb-c" href="{{ first.card }}">See the options</a>
+        <a id="hb-q" class="hb-go" href="{{ first.quote }}">Get a quote <span aria-hidden="true">→</span></a>
+      </div>
+      <div class="hb-nav">
+        <button type="button" class="hb-arrow" id="hb-prev" aria-label="Previous service"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="dots" id="hb-dots" role="group" aria-label="Choose a service">{% for item in hero_items %}<button type="button" aria-label="{{ item.name }}" aria-pressed="{% if forloop.first %}true{% else %}false{% endif %}"></button>{% endfor %}</div>
+        <button type="button" class="hb-arrow" id="hb-next" aria-label="Next service"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </div>
+    </div>
+    {% endwith %}{{ hero_items_json }}{% endif %}
   </div>
 </section>
 </div>

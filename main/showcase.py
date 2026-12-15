@@ -16,6 +16,7 @@ reaches the team with the request.
 
 import json
 
+from django.urls import reverse
 from django.utils.html import json_script
 from django.utils.safestring import mark_safe
 
@@ -222,26 +223,48 @@ def stage_config_script(*args, **kwargs):
     return mark_safe(_unbraced(json_script(stage_config(*args, **kwargs), 'showcase-config')))
 
 
-#: The products the 3D showroom hero turns through, in its order.
-HERO_PRODUCTS = ['heat-press', 'vehicle-decals', 'pull-up-banners']
+#: The model the 3D showroom hero shows for each service. A service not listed
+#: here gets ``print``: a poster with its name on it, so a new service still
+#: has a place in the hero the day it is added.
+HERO_MODELS = {
+    'heat-press': 'tee',
+    'names-numbers': 'jersey',
+    'banner-prints': 'banner',
+    'sticker-prints': 'stickers',
+    'small-format-stickers': 'sheet',
+    'vehicle-decals': 'van',
+    'one-way-vision': 'window',
+    'canvas-prints': 'canvas',
+    'pull-up-banners': 'pullup',
+    'funeral-badges': 'badge',
+}
 
 
-def hero_prices(categories):
-    """The showroom hero's price lines, from the rate card: "From $20".
+def price_line(category):
+    """"From $5.00", as the service cards print it, or "Priced on quote"."""
+    price = category.price_from
+    return 'Priced on quote' if price is None else f'From ${price:,.2f}'
 
-    Whole-dollar prices drop the cents, as the rest of the hero copy does. A
-    product with no active category or no price reads "Priced on quote".
+
+def hero_items(categories):
+    """One entry per active service, in the rate card's order, for the hero.
+
+    The hero turns through these: its model, the service's name and price as
+    the cards below show them, a link to its card and one to its quote.
     """
-    by_slug = {category.slug: category for category in categories}
-    prices = []
-    for slug in HERO_PRODUCTS:
-        category = by_slug.get(slug)
-        price = category.price_from if category else None
-        if price is None:
-            prices.append('Priced on quote')
-        elif price == int(price):
-            prices.append(f'From ${int(price):,}')
-        else:
-            prices.append(f'From ${price:,.2f}')
-    return prices
+    return [
+        {
+            'slug': category.slug,
+            'model': HERO_MODELS.get(category.slug, 'print'),
+            'name': category.name,
+            'price': price_line(category),
+            'card': f'#service-{category.slug}',
+            'quote': reverse('quote_configure', args=[category.slug]),
+        }
+        for category in categories
+    ]
 
+
+def hero_items_script(items):
+    """``hero_items`` as a ``<script type="application/json">`` tag."""
+    return mark_safe(_unbraced(json_script(items, 'hero-items')))

@@ -3,8 +3,9 @@
    From the inkpro3d package. Site changes, each marked "site:" below:
    - every view (and the progress bar) is optional, so the page can use the
      showroom hero alone: the services below it are the site's own cards;
-   - the hero's prices are read from the page, which renders them from the
-     rate card in the database, instead of being written in here;
+   - the hero turns through every service on the rate card, read from the
+     page (hero-items), with a model for each, its name and price as the
+     service cards show them, and a picker that works without WebGL;
    - resolution is capped at 1.5x, and nothing is drawn or cleared once no
      view is on screen, so scrolling past the hero costs nothing;
    - a browser without WebGL keeps the page and says so in the hints. */
@@ -17,6 +18,28 @@ if(bar)addEventListener('scroll',()=>{const m=document.documentElement.scrollHei
 
 /* site: a view is built only if its stage is on the page */
 const has=k=>!!document.querySelector(`[data-view="${k}"]`);
+/* site: the hero's service picker. It runs with or without WebGL: the name,
+   price, links, counter and dots change either way, and the 3D model follows
+   when there is one. It turns every DUR seconds only while the 3D is drawing
+   (tick), holds (its dot full) while the visitor hovers or focuses it, starts
+   over when they drag the model,
+   and never turns by itself under prefers-reduced-motion. */
+const HB=(()=>{const side=document.getElementById('hb-side'),data=document.getElementById('hero-items');if(!side||!data)return null;
+ const items=JSON.parse(data.textContent);if(!items.length)return null;
+ const $=id=>document.getElementById(id),dots=[...$('hb-dots').children],still=matchMedia('(prefers-reduced-motion: reduce)').matches,DUR=6,subs=[];
+ let cur=0,since=0,hold=0;
+ const go=(i,user)=>{cur=(i+items.length)%items.length;since=0;const it=items[cur];
+  $('hb-n').textContent=it.name;$('hb-p').textContent=it.price;$('hb-c').href=it.card;$('hb-q').href=it.quote;$('hb-i').textContent=String(cur+1).padStart(2,'0');
+  dots.forEach((b,j)=>{b.setAttribute('aria-pressed',j===cur);b.style.removeProperty('--p')});
+  if(user)$('hb-prod').setAttribute('aria-live','polite');subs.forEach(f=>f(cur))};
+ dots.forEach((b,i)=>b.addEventListener('click',()=>go(i,true)));
+ $('hb-prev').addEventListener('click',()=>go(cur-1,true));$('hb-next').addEventListener('click',()=>go(cur+1,true));
+ $('hb-dots').addEventListener('keydown',e=>{const d={ArrowRight:1,ArrowLeft:-1}[e.key];if(!d)return;e.preventDefault();go(cur+d,true);dots[cur].focus()});
+ side.addEventListener('pointerenter',()=>hold|=1);side.addEventListener('pointerleave',()=>hold&=~1);
+ side.addEventListener('focusin',()=>hold|=2);side.addEventListener('focusout',e=>{if(!side.contains(e.relatedTarget))hold&=~2});
+ return{items,get cur(){return cur},on:f=>subs.push(f),
+  tick(dt,busy){if(still)return;if(busy)since=0;else if(!hold)since+=dt;if(since>=DUR){go(cur+1);return}dots[cur].style.setProperty('--p',hold?1:(since/DUR).toFixed(3))}}})();
+
 let R=null;
 if(window.THREE&&document.querySelector('[data-view]')){try{R=new THREE.WebGLRenderer({canvas:document.getElementById('gl'),antialias:true,alpha:true})}catch(_){R=null}}
 if(!R){document.querySelectorAll('.hint').forEach(h=>h.textContent='3D preview could not load')}
@@ -221,20 +244,70 @@ if(has('banner')){const v=view('banner',{R:1.65,mode:'sway',amp:.55,floor:-1.35,
  segs('ban-d',Object.keys(banArt),d,n=>{d=n;t.redraw();t0=-1;v.kick()});
  v.update=tt=>{if(t0<0)t0=tt;roll((tt-t0)%8,t,bn,rail)}}
 
-/* HERO B: showroom carousel */
-if(has('heroB')){const v=view('heroB',{R:2.45,speed:.3,floor:-1.3,fs:7.5,up:.2});
- v.look=(w,h)=>w/h<1?[0,-.15]:w/h>1.35?[-1.55,-.2]:[-.7,-.2];
- const sh=shirt('#1d3557',[{fn:teeArt.Badge,x:0,y:.22,size:1}],[{fn:logoArt,x:0,y:.78,size:.5}]);const g1=new THREE.Group();g1.add(sh.grp);sh.grp.position.y=-.05;
- const vt=tex(1024,336,(g,w,h)=>vanArt.Stripes(g,w,h,C.ink));const {van}=vanModel(paintMat('#f5f5f0'),decalMat(vt));van.position.set(-.21,-1.3,0);const g2=new THREE.Group();g2.add(van);
- const bt=tex(400,1000,(g,w,h)=>banArt['Launch offer'](g,w,h));const bm=bannerModel(bt);bm.grp.position.y=-1.3;const g3=new THREE.Group();g3.add(bm.grp);g3.userData.s=1.05;
- const HP=JSON.parse(document.getElementById('hb-dots').dataset.prices||'[]'); /* site: prices from the page */
- const items=[[g1,'Custom tees',HP[0]||'Priced on quote',1.15],[g2,'Vehicle decals',HP[1]||'From $20',1],[g3,'Pull-up banners',HP[2]||'From $450',1.05]].map(([g,n,p,sc])=>{v.root.add(g);g.scale.setScalar(.001);return{g,n,p,sc,k:0}});
- let cur=0,since=0,bt0=0;const nEl=document.getElementById('hb-n'),pEl=document.getElementById('hb-p'),dEl=document.getElementById('hb-dots');
- dEl.innerHTML=items.map((it,i)=>`<button type="button" aria-label="Show ${it.n}" aria-pressed="${i===0}"></button>`).join('');
- const go=i=>{cur=(i+items.length)%items.length;since=0;nEl.textContent=items[cur].n;pEl.textContent=items[cur].p;[...dEl.children].forEach((b,j)=>b.setAttribute('aria-pressed',j===cur));if(cur===2)bt0=-1};
- [...dEl.children].forEach((b,i)=>b.onclick=()=>go(i));
- v.update=(t,dt)=>{since+=dt;if(v.drag)since=0;if(since>6&&!reduce)go(cur+1);if(bt0<0)bt0=t;roll(Math.min(t-bt0,3),bt,bm.bn,bm.rail);
-  items.forEach((it,i)=>{const tg=i===cur?1:0;it.k+=(tg-it.k)*Math.min(1,dt*(reduce?20:3.2));it.g.visible=it.k>.01;it.g.scale.setScalar(Math.max(.001,it.sc*it.k));it.g.rotation.y=(1-it.k)*2.2});sh.grp.position.y=-.05+Math.sin(t*1.1)*.04}}
+/* HERO B: showroom carousel. site: one model per service on the rate card
+   (hero-items), built the first time it is shown, and the next one built
+   while the current one is on show, so the page does not pay for ten models
+   up front. Flat pieces (tees, banners, stickers, prints, the badge) sway to face the
+   visitor instead of spinning edge-on; the van turns all the way. */
+if(has('heroB')&&HB){const v=view('heroB',{R:2.45,speed:.3,floor:-1.3,fs:7.5,up:.2});const FY=-1.3;
+ v.look=(w,h)=>w/h<1?[0,-.15]:w/h>1.35?[-1.5,-.6]:[-.7,-.45];
+ const metal=new THREE.MeshStandardMaterial({color:lin('#c3c9cf'),roughness:.25,metalness:.95}),alu=new THREE.MeshStandardMaterial({color:lin('#1d262e'),roughness:.4,metalness:.6});
+ const grp=(...o)=>{const g=new THREE.Group();o.forEach(x=>g.add(x));return g};
+ const at=(m,x,y,z)=>{m.position.set(x,y,z);return m};
+ const M={
+  tee(){const s=shirt('#1d3557',[{fn:teeArt.Badge,x:0,y:.22,size:1}],[{fn:logoArt,x:0,y:.78,size:.5}]);return{g:grp(s.grp),sc:1.1,flat:1,upd:t=>{s.grp.position.y=Math.sin(t*1.1)*.04}}},
+  jersey(){const back=(g,w,h,ink)=>{mid(g);g.fillStyle=ink;fit(g,'SAMOA',440,62);g.fillText('SAMOA',w/2,80);fit(g,'10',440,280);g.fillText('10',w/2,310)},chest=(g,w,h,ink)=>{mid(g);g.fillStyle=ink;fit(g,'10',420,300);g.fillText('10',w/2,h/2)};
+   const s=shirt('#c8102e',[{fn:chest,x:.42,y:.5,size:.4}],[{fn:back,x:0,y:.2,size:1.3}]);return{g:grp(s.grp),sc:1.1,flat:1,base:Math.PI,upd:t=>{s.grp.position.y=Math.sin(t*1.1)*.04}}},
+  banner(){const t=tex(1024,400,(g,w,h)=>{g.fillStyle=C.ink;g.fillRect(0,0,w,h);const s=g.createLinearGradient(0,0,w*.36,h);s.addColorStop(0,C.coral);s.addColorStop(1,C.sun);g.fillStyle=s;g.fillRect(0,0,w*.36,h);mid(g);g.fillStyle=C.ink;fit(g,'INKPRO',w*.28,80);g.fillText('INKPRO',w*.18,h/2);g.textAlign='left';g.fillStyle='#fff';fit(g,'GRAND OPENING',w*.56,80);g.fillText('GRAND OPENING',w*.41,h*.42);g.fillStyle=C.mint;font(g,30,500);g.fillText('Saturday · Apia · All welcome',w*.41,h*.66);g.strokeStyle='rgba(255,255,255,.18)';g.lineWidth=3;g.strokeRect(10,10,w-20,h-20)});
+   const geo=new THREE.PlaneGeometry(2.8,1.1,48,1),p=geo.attributes.position;for(let i=0;i<p.count;i++)p.setZ(i,Math.sin(p.getX(i)*2.4)*.035);geo.computeVertexNormals();
+   const g=new THREE.Group();g.add(at(new THREE.Mesh(geo,new THREE.MeshStandardMaterial({map:t,roughness:.55,side:THREE.DoubleSide,normalMap:KNIT,normalScale:new THREE.Vector2(.08,.08)})),0,1.55,0));
+   const eye=new THREE.TorusGeometry(.028,.009,8,24),rope=new THREE.MeshStandardMaterial({color:lin('#e9e4d8'),roughness:.9});
+   for(const x of[-1.33,1.33])for(const y of[1.04,2.06]){g.add(at(new THREE.Mesh(eye,metal),x,y,.04*Math.sin(x*2.4)));const r=new THREE.Mesh(new THREE.CylinderGeometry(.008,.008,.24,6).rotateZ(Math.PI/2),rope);g.add(at(r,x+(x>0?.12:-.12),y,0))}
+   for(const x of[-1.58,1.58]){g.add(at(new THREE.Mesh(new THREE.CylinderGeometry(.03,.03,2.3,16),metal),x,1.15,0));g.add(at(new THREE.Mesh(RB(.34,.06,.34,.02),alu),x,.03,0))}
+   g.position.y=FY;return{g,sc:.95,flat:1}},
+  stickers(){const g=new THREE.Group(),st=[],P=[[-.95,.55,.1,.95],[.05,.8,-.05,.8],[.95,.5,.15,.9],[-.55,-.35,.2,.85],[.45,-.3,0,1],[1.25,-.45,-.1,.7],[-1.3,-.5,-.15,.7]];
+   P.forEach(([x,y,z,s],i)=>{const k=sticker(i,i%2===1);k.scale.setScalar(s);k.userData.p=[x,y,z];g.add(k);st.push(k)});
+   for(let i=0;i<4;i++){const k=sticker(i+3,i%2===0);k.scale.setScalar(.6);k.rotation.x=-Math.PI/2;k.rotation.z=i*.7;k.position.set((i-1.5)*.06,FY+.02+i*.028,(i%2)*.06);g.add(k)}
+   return{g,sc:1,flat:1,upd:t=>st.forEach((k,i)=>{const[x,y,z]=k.userData.p;k.position.set(x,y+Math.sin(t*1.2+i*1.7)*.07,z);k.rotation.set(Math.sin(t*.8+i)*.18,Math.sin(t*.6+i*2)*.3,Math.sin(t*.5+i)*.12)})}},
+  sheet(){const g=new THREE.Group();g.add(new THREE.Mesh(RB(1.5,2.1,.02,.01),new THREE.MeshStandardMaterial({color:lin('#f4f1ea'),roughness:.85})));
+   const lt=tex(512,80,(c,w,h)=>{c.fillStyle='#f4f1ea';c.fillRect(0,0,w,h);mid(c);c.fillStyle=C.ink;font(c,30);c.fillText('INKPRO · KISS-CUT',w/2,h/2)});g.add(at(new THREE.Mesh(new THREE.PlaneGeometry(1.1,.17),new THREE.MeshStandardMaterial({map:lt,roughness:.8})),0,.9,.012));
+   let pk=null;for(let r=0;r<4;r++)for(let c=0;c<3;c++){const i=r*3+c,k=sticker(i,(r+c)%2===0);k.scale.setScalar(.36);if(i===10){pk=k;const hole=new THREE.Mesh((r+c)%2===0?SG.cf:SG.sf,new THREE.MeshStandardMaterial({color:lin('#e2ddd2'),roughness:.9}));hole.scale.setScalar(.36);g.add(at(hole,(c-1)*.44,.52-r*.44,.012));k.position.set(.62,-.62,.5);g.add(k);continue}k.position.set((c-1)*.44,.52-r*.44,.016);g.add(k)}
+   return{g,sc:1,flat:1,upd:t=>{pk.position.y=-.55+Math.sin(t*1.4)*.08;pk.rotation.set(-.3+Math.sin(t*.9)*.15,-.5+Math.sin(t*.7)*.3,Math.sin(t)*.3)}}},
+  van(){const vt=tex(1024,336,(g,w,h)=>vanArt.Stripes(g,w,h,C.ink));const {van}=vanModel(paintMat('#f5f5f0'),decalMat(vt));van.position.set(-.21,FY,0);return{g:grp(van),sc:1}},
+  window(){const g=new THREE.Group(),W=2.7,H=1.9,y0=.18;
+   const t=tex(1024,720,(c,w,h)=>{wallArt.Promo(c,w,h);c.globalCompositeOperation='destination-out';c.fillStyle='#000';const s=11;for(let y=s/2,r=0;y<h;y+=s,r++)for(let x=r%2?s:s/2;x<w;x+=s){c.beginPath();c.arc(x,y,3.3,0,7);c.fill()}c.globalCompositeOperation='source-over'});
+   g.add(at(new THREE.Mesh(new THREE.PlaneGeometry(W,H),new THREE.MeshPhysicalMaterial({color:lin('#9fc9cf'),transparent:true,opacity:.18,roughness:.05,metalness:.1,side:THREE.DoubleSide,depthWrite:false})),0,y0+H/2,0));
+   g.add(at(new THREE.Mesh(new THREE.PlaneGeometry(W,H),new THREE.MeshStandardMaterial({map:t,transparent:true,alphaTest:.05,roughness:.45,side:THREE.DoubleSide})),0,y0+H/2,.012));
+   const bar=(w,h,x,y)=>g.add(at(new THREE.Mesh(RB(w,h,.1,.015),alu),x,y,0));bar(W+.16,.08,0,y0+H+.04);bar(W+.16,.14,0,y0-.07);bar(.08,H,-W/2-.04,y0+H/2);bar(.08,H,W/2+.04,y0+H/2);
+   g.add(at(new THREE.Mesh(RB(W+.5,.06,.5,.02),new THREE.MeshStandardMaterial({color:lin('#2a3138'),roughness:.8})),0,.03,0));
+   g.position.y=FY;return{g,sc:.95,flat:1}},
+  canvas(){const t=tex(1024,683,(c,w,h)=>cvArt.Sunset(c,w,h)),side=new THREE.MeshStandardMaterial({color:lin('#2a2f35'),roughness:.85}),front=new THREE.MeshStandardMaterial({map:t,roughness:.8,normalMap:KNIT,normalScale:new THREE.Vector2(.3,.3)});
+   const fr=new THREE.Mesh(RB(2.4,1.6,.12,.015),[side,side,side,side,front,side]);return{g:grp(fr),sc:1,flat:1,upd:t=>{fr.position.y=Math.sin(t*.9)*.07}}},
+  pullup(){const bt=tex(400,1000,(g,w,h)=>banArt['Launch offer'](g,w,h));const bm=bannerModel(bt);bm.grp.position.y=FY;const m={g:grp(bm.grp),sc:1.05,flat:1,t0:-1,upd:t=>{if(m.t0<0)m.t0=t;roll(Math.min(t-m.t0,3),bt,bm.bn,bm.rail)}};return m},
+  badge(){const t=tex(512,512,(c,w,h)=>{const cx=w/2,cy=h/2;c.fillStyle='#f6f1e7';c.fillRect(0,0,w,h);
+    for(let i=0;i<36;i++){const a=i/36*Math.PI*2,r=w*.4;c.save();c.translate(cx+Math.cos(a)*r,cy+Math.sin(a)*r);c.rotate(a+Math.PI/2+.5);c.fillStyle=i%2?'#7d9a72':'#56744f';c.beginPath();c.ellipse(0,0,7,17,0,0,7);c.fill();c.restore()}
+    for(let i=0;i<8;i++){const a=i/8*Math.PI*2+.2,x=cx+Math.cos(a)*w*.4,y=cy+Math.sin(a)*w*.4;c.fillStyle=i%2?'#ffffff':'#ecc9d2';c.beginPath();c.arc(x,y,12,0,7);c.fill();c.fillStyle='#e3b54a';c.beginPath();c.arc(x,y,4,0,7);c.fill()}
+    c.save();c.beginPath();c.ellipse(cx,cy-4,w*.16,w*.2,0,0,7);c.clip();const pg=c.createLinearGradient(0,cy-w*.2,0,cy+w*.2);pg.addColorStop(0,'#d3d7db');pg.addColorStop(1,'#959ca3');c.fillStyle=pg;c.fillRect(0,0,w,h);c.fillStyle='#646c74';c.beginPath();c.arc(cx,cy-26,32,0,7);c.fill();c.beginPath();c.ellipse(cx,cy+70,66,54,0,Math.PI,0);c.fill();c.restore();
+    c.strokeStyle='#b8933e';c.lineWidth=4;c.beginPath();c.ellipse(cx,cy-4,w*.16,w*.2,0,0,7);c.stroke();
+    mid(c);c.fillStyle='#2e2440';font(c,19);c.fillText('IN LOVING MEMORY',cx,cy-w*.265);font(c,18,500);c.fillText('1948 – 2026',cx,cy+w*.265)});
+   const g=new THREE.Group(),R0=.62;
+   g.add(new THREE.Mesh(new THREE.CylinderGeometry(R0,R0,.07,96).rotateX(Math.PI/2),new THREE.MeshStandardMaterial({color:lin('#c9a44c'),metalness:.9,roughness:.3})));
+   g.add(at(new THREE.Mesh(new THREE.CircleGeometry(R0*.93,96),new THREE.MeshPhysicalMaterial({map:t,roughness:.35,clearcoat:1,clearcoatRoughness:.08})),0,0,.037));
+   g.add(at(new THREE.Mesh(new THREE.TorusGeometry(R0*.965,.022,12,96),new THREE.MeshStandardMaterial({color:lin('#d8b45a'),metalness:1,roughness:.22})),0,0,.035));
+   const tail=new THREE.Shape();tail.moveTo(-.12,0);tail.lineTo(.12,0);tail.lineTo(.12,-1);tail.lineTo(0,-.88);tail.lineTo(-.12,-1);tail.closePath();
+   const satin=new THREE.MeshPhysicalMaterial({color:lin('#3a2a5c'),roughness:.32,clearcoat:.4,clearcoatRoughness:.3,side:THREE.DoubleSide});
+   for(const s of[-1,1]){const r=new THREE.Mesh(new THREE.ShapeGeometry(tail),satin);r.position.set(s*.17,-.3,-.05);r.rotation.z=s*.22;g.add(r)}
+   g.position.y=.25;return{g,sc:1.2,flat:1,upd:t=>{g.position.y=.25+Math.sin(t*1.1)*.05}}},
+  print(name){const t=tex(512,704,(c,w,h)=>{c.fillStyle=C.ink;c.fillRect(0,0,w,h);const s=c.createLinearGradient(0,0,w,h*.5);s.addColorStop(0,C.coral);s.addColorStop(1,C.sun);c.fillStyle=s;c.fillRect(0,0,w,h*.5);mid(c);c.fillStyle='#fff';const words=String(name).toUpperCase().split(' ');let lines=[''];for(const wd of words){const l=lines[lines.length-1];font(c,40);if(c.measureText((l+' '+wd).trim()).width>w-80&&l)lines.push(wd);else lines[lines.length-1]=(l+' '+wd).trim()}lines.forEach((l,i)=>{fit(c,l,w-80,40);c.fillText(l,w/2,h*.62+i*50)});c.fillStyle=C.ink;font(c,52);c.fillText('INKPRO',w/2,h*.25);c.fillStyle=C.mint;font(c,18,500);c.fillText('inkprosamoa.com',w/2,h*.92)});
+   const side=new THREE.MeshStandardMaterial({color:lin('#e9e4d8'),roughness:.9}),p=new THREE.Mesh(RB(1.6,2.2,.03,.01),[side,side,side,side,new THREE.MeshStandardMaterial({map:t,roughness:.6}),side]);return{g:grp(p),sc:1,flat:1,upd:t=>{p.position.y=Math.sin(t*.9)*.06}}}
+ };
+ const items=HB.items.map(d=>({d,m:null,k:0}));
+ const ensure=i=>{const it=items[i];if(!it.m){const m=(M[it.d.model]||M.print)(it.d.name);m.g.scale.setScalar(.001);m.g.visible=false;m.g.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true}});v.root.add(m.g);it.m=m}return it.m};
+ let cur=HB.cur;ensure(cur);
+ HB.on(i=>{cur=i;const m=ensure(i);if('t0'in m)m.t0=-1});
+ v.update=(t,dt)=>{HB.tick(dt,v.drag);const nx=(cur+1)%items.length;if(!items[nx].m&&items[cur].k>.95)ensure(nx);
+  items.forEach((it,i)=>{const m=it.m;if(!m)return;it.k+=((i===cur?1:0)-it.k)*Math.min(1,dt*(reduce?20:3.2));m.g.visible=it.k>.01;if(!m.g.visible)return;
+   m.g.scale.setScalar(Math.max(.001,m.sc*it.k));m.g.rotation.y=(m.flat?Math.sin(v.rot)*.55-v.rot+(m.base||0):0)+(1-it.k)*2.2;m.upd&&m.upd(t,m)})}}
 
 /* STICKERS */
 if(has('stickers')){const v=view('stickers',{R:2.1,speed:.4,floor:-1.3,fs:5});const st=[];

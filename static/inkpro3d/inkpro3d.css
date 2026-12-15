@@ -124,3 +124,33 @@ html.js .ink3d .rv.in{opacity:1;transform:none}
 }
 /* The launch-offer marquee, when it is on, sits under the heading. */
 .ink3d .hb-panel .ink-marquee{margin:18px 0 0}
+
+/* Hero service picker: counter, name and price as the service cards show
+   them, links to the card and the quote, arrows and one dot per service. The
+   current dot fills over the six seconds to the next service (--p, set by
+   inkpro3d.js); it stays full when nothing is turning. */
+.ink3d .hb-side{max-width:420px}
+.ink3d .hb-count{font:500 12px/1 Inter,system-ui,sans-serif;letter-spacing:.2em;color:var(--mute);margin-bottom:12px;font-variant-numeric:tabular-nums}
+.ink3d .hb-count span{color:var(--ink)}
+.ink3d .hb-prod .hb-name{font-size:clamp(20px,2.1vw,28px);line-height:1.15;text-wrap:balance}
+.ink3d .hb-prod b{font-variant-numeric:tabular-nums}
+.ink3d .hb-links{display:flex;flex-wrap:wrap;gap:6px 20px;justify-content:flex-end;margin-top:12px;font-size:14px;font-weight:600}
+.ink3d .hb-links a{color:var(--mute);text-decoration:none;transition:color .2s}
+.ink3d .hb-links a:hover{color:var(--ink)}
+.ink3d .hb-links .hb-go{color:var(--sun)}
+.ink3d .hb-links .hb-go:hover{color:#ffe08a}
+.ink3d .hb-nav{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin-top:12px}
+.ink3d .hb-arrow{flex:none;width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:var(--glass);color:var(--ink);display:grid;place-items:center;cursor:pointer;transition:border-color .2s,background .2s}
+.ink3d .hb-arrow:hover{border-color:var(--mint);background:rgba(127,224,214,.1)}
+.ink3d .hb-nav .dots{margin-top:0;gap:0}
+.ink3d .hb-nav .dots button{width:22px;height:40px;transition:width .3s}
+.ink3d .hb-nav .dots button::after{width:14px;transition:width .3s,background .3s}
+.ink3d .hb-nav .dots button:hover::after{background:rgba(255,255,255,.45)}
+.ink3d .hb-nav .dots button[aria-pressed=true]{width:46px}
+.ink3d .hb-nav .dots button[aria-pressed=true]::after{width:38px;background:linear-gradient(90deg,var(--coral) calc(var(--p,1)*100%),rgba(255,255,255,.2) 0)}
+@media(max-width:760px){
+.ink3d .hb-side{order:-1;max-width:none;margin-bottom:4px}
+.ink3d .hb-links,.ink3d .hb-nav{justify-content:flex-start}
+.ink3d .hb-nav .dots button{width:20px}
+.ink3d .hb-nav .dots button::after{width:12px}
+}

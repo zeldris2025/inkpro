@@ -161,8 +161,11 @@
       if (typeof ScrollTrigger !== 'undefined') lenis.on('scroll', ScrollTrigger.update);
     }
 
-    // In-page links glide to their target, clear of the fixed header, and
-    // still move keyboard focus there (the skip link depends on that).
+    // In-page links glide to their target, clear of the fixed header with a
+    // little room to spare, and still move keyboard focus there (the skip
+    // link depends on that). The target's place is read from the layout
+    // (offsetTop), not from the screen: a card still sliding up as it is
+    // revealed would otherwise end the glide part-hidden under the header.
     document.addEventListener('click', function (event) {
       var link = event.target.closest('a[href^="#"]');
       if (!link || link.getAttribute('href').length < 2) return;
@@ -170,7 +173,9 @@
       if (!target) return;
       event.preventDefault();
       var header = document.querySelector('header');
-      lenis.scrollTo(target, { offset: header ? -header.offsetHeight : 0 });
+      var top = 0;
+      for (var el = target; el; el = el.offsetParent) top += el.offsetTop;
+      lenis.scrollTo(Math.max(0, top - (header ? header.offsetHeight + 16 : 0)));
       if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
       target.focus({ preventScroll: true });
       history.pushState(null, '', link.getAttribute('href'));

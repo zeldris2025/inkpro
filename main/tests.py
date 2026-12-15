@@ -1647,15 +1647,60 @@ class ShowroomHeroTests(TestCase):
         self.assertNotIn('data-quote-link', body)
         self.assertNotIn('href="https://inkprosamoa.com', body)
 
-    def test_its_prices_come_from_the_rate_card(self):
-        response = self.client.get(reverse('home'))
-        self.assertContains(response, 'data-prices="[&quot;From $5&quot;, &quot;From $20&quot;, &quot;From $450&quot;]"')
-        PricingRule.objects.filter(category__slug='vehicle-decals').update(base_price=Decimal('25.50'))
-        self.assertContains(self.client.get(reverse('home')), 'From $25.50')
+    def hero_items(self):
+        body = self.client.get(reverse('home')).content.decode()
+        found = re.search(r'<script id="hero-items" type="application/json">(.*?)</script>', body, re.S)
+        return json.loads(found.group(1))
 
-    def test_a_missing_product_is_priced_on_quote(self):
-        ServiceCategory.objects.filter(slug='pull-up-banners').update(is_active=False)
-        self.assertContains(self.client.get(reverse('home')), 'Priced on quote')
+    def test_it_turns_through_every_service_in_rate_card_order(self):
+        from main.views import active_categories
+
+        ServiceCategory.objects.create(name='Canvas Prints', slug='canvas-prints')
+        items = self.hero_items()
+        self.assertEqual(
+            [item['slug'] for item in items],
+            [category.slug for category in active_categories()],
+        )
+        self.assertEqual(
+            {item['slug']: item['model'] for item in items},
+            {'heat-press': 'tee', 'vehicle-decals': 'van', 'pull-up-banners': 'pullup', 'canvas-prints': 'canvas'},
+        )
+        body = self.client.get(reverse('home')).content.decode()
+        self.assertEqual(body.count('<button type="button" aria-label="Canvas Prints" aria-pressed='), 1)
+        self.assertIn('/ 04</div>', body)
+
+    def test_its_names_and_prices_are_the_service_cards(self):
+        PricingRule.objects.filter(category__slug='vehicle-decals').update(base_price=Decimal('25.50'))
+        items = {item['slug']: item for item in self.hero_items()}
+        self.assertEqual(items['heat-press']['price'], 'From $5.00')
+        self.assertEqual(items['vehicle-decals']['price'], 'From $25.50')
+        self.assertEqual(items['vehicle-decals']['name'], 'vehicle-decals')
+        body = self.client.get(reverse('home')).content.decode()
+        self.assertIn('From $25.50', body[body.index('id="service-vehicle-decals"'):])
+
+    def test_each_service_links_to_its_card_and_its_quote(self):
+        items = {item['slug']: item for item in self.hero_items()}
+        self.assertEqual(items['heat-press']['card'], '#service-heat-press')
+        self.assertEqual(items['heat-press']['quote'], reverse('quote_configure', args=['heat-press']))
+        body = self.client.get(reverse('home')).content.decode()
+        self.assertIn('id="service-heat-press"', body)
+        # The first service is in the page itself, before any script runs.
+        self.assertIn('<span class="hb-name" id="hb-n">heat-press</span>', body)
+        self.assertIn(f'id="hb-q" class="hb-go" href="{reverse("quote_configure", args=["heat-press"])}"', body)
+
+    def test_a_service_without_a_price_is_priced_on_quote(self):
+        ServiceCategory.objects.create(name='Mugs', slug='mugs')
+        items = {item['slug']: item for item in self.hero_items()}
+        self.assertEqual(items['mugs']['price'], 'Priced on quote')
+        # ...and, with no model of its own yet, gets a poster with its name.
+        self.assertEqual(items['mugs']['model'], 'print')
+
+    def test_no_services_leaves_out_the_picker(self):
+        ServiceCategory.objects.update(is_active=False)
+        body = self.client.get(reverse('home')).content.decode()
+        self.assertIn('data-view="heroB"', body)
+        self.assertNotIn('id="hb-side"', body)
+        self.assertNotIn('id="hero-items"', body)
 
     def test_the_header_marks_itself_for_the_canvas(self):
         self.assertContains(self.client.get(reverse('home')), '<header data-ink-header')
@@ -1943,7 +1988,7 @@ class LaunchPromoMarqueeTests(TestCase):
         body = self.client.get(reverse('home')).content.decode()
         self.assertLess(body.index('Think pro.</h1>'), body.index('ink-marquee'))
         # ...and above the supporting paragraph.
-        self.assertLess(body.index('ink-marquee'), body.index('Tees, vehicle decals, banners'))
+        self.assertLess(body.index('ink-marquee'), body.index('Everything we print, from team tees'))
 
     @override_settings(LAUNCH_PROMO_ENABLED=False)
     def test_it_can_be_retired_without_a_code_change(self):
