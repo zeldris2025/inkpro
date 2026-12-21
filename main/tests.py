@@ -2803,16 +2803,19 @@ class ProductionReadinessTests(TestCase):
         from django.test import override_settings
 
         with tempfile.TemporaryDirectory() as tmp:
-            target = pathlib.Path(tmp) / 'probe.txt'
+            # Only the public photo folders are served by the middleware.
+            (pathlib.Path(tmp) / 'services').mkdir()
+            target = pathlib.Path(tmp) / 'services' / 'probe.txt'
             target.write_text('hello')
             with override_settings(MEDIA_ROOT=tmp, MEDIA_URL='/media/'):
                 from main.middleware import MediaFilesMiddleware
 
                 middleware = MediaFilesMiddleware(lambda request: 'fell-through')
-                request = RequestFactory().get('/media/probe.txt')
+                request = RequestFactory().get('/media/services/probe.txt')
                 response = middleware(request)
                 self.assertNotEqual(response, 'fell-through')
                 self.assertEqual(response.status_code, 200)
+                response.close()
 
     def test_the_media_middleware_passes_unknown_paths_through(self):
         from main.middleware import MediaFilesMiddleware
@@ -4437,3 +4440,223 @@ class GraphSenderAndInlineImageTests(TestCase):
         self.assertTrue(inline['isInline'])
         self.assertEqual(inline['contentId'], 'weekly-report')
         self.assertNotIn('isInline', pdf)
+
+
+class SecurityHardeningTests(TestCase):
+    """The protections added after the December 2026 security audit."""
+
+    def setUp(self):
+        import tempfile
+
+        from django.core.cache import cache
+
+        cache.clear()
+        self.media = tempfile.mkdtemp()
+        self.override = override_settings(MEDIA_ROOT=self.media)
+        self.override.enable()
+        for folder in ('quotes', 'artwork/2026/12', 'services'):
+            (pathlib.Path(self.media) / folder).mkdir(parents=True, exist_ok=True)
+        (pathlib.Path(self.media) / 'quotes' / 'INK-1.pdf').write_bytes(b'%PDF-1.4 quote')
+        (pathlib.Path(self.media) / 'artwork/2026/12' / 'evil.html').write_text('<script>x</script>')
+
+    def tearDown(self):
+        import shutil
+
+        self.override.disable()
+        shutil.rmtree(self.media, ignore_errors=True)
+
+    def staff_user(self):
+        from django.contrib.auth.models import User
+
+        return User.objects.create_user('staffer', 'staff@example.com', 'pw-Staff-123!', is_staff=True)
+
+    # --- private media ---------------------------------------------------
+    def test_middleware_does_not_serve_private_folders(self):
+        from main.middleware import MediaFilesMiddleware
+
+        middleware = MediaFilesMiddleware(lambda request: 'fell-through')
+        for path in ('/media/quotes/INK-1.pdf', '/media/artwork/2026/12/evil.html'):
+            self.assertEqual(middleware(RequestFactory().get(path)), 'fell-through', path)
+
+    def test_anonymous_visitor_cannot_download_a_quote_pdf(self):
+        response = self.client.get('/media/quotes/INK-1.pdf')
+        self.assertEqual(response.status_code, 302)
+        self.assertIn('/accounts/login/', response['Location'])
+
+    def test_customer_cannot_download_private_files(self):
+        from django.contrib.auth.models import User
+
+        User.objects.create_user('cust', 'c@example.com', 'pw-Cust-123!')
+        self.client.login(username='cust', password='pw-Cust-123!')
+        self.assertEqual(self.client.get('/media/quotes/INK-1.pdf').status_code, 302)
+
+    def test_staff_get_private_files_as_downloads(self):
+        self.client.force_login(self.staff_user())
+        response = self.client.get('/media/artwork/2026/12/evil.html')
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('attachment', response['Content-Disposition'])
+        self.assertEqual(response['Content-Type'], 'application/octet-stream')
+        self.assertEqual(response['X-Content-Type-Options'], 'nosniff')
+        response.close()
+
+    def test_private_media_refuses_path_traversal(self):
+        self.client.force_login(self.staff_user())
+        for path in ('/media/quotes/../../secret.txt', '/media/services/x.jpg', '/media/quotes/'):
+            self.assertEqual(self.client.get(path).status_code, 404, path)
+
+    def test_customer_gets_their_pdf_only_by_its_token(self):
+        quote = Quote.objects.create(guest_email='a@example.com', status=Quote.SENT)
+        quote.pdf_file.name = 'quotes/INK-1.pdf'
+        quote.save(update_fields=['pdf_file'])
+        response = self.client.get(f'/q/{quote.access_token}/pdf/')
+        self.assertEqual(response.status_code, 200)
+        response.close()
+        self.assertEqual(self.client.get('/q/not-the-token/pdf/').status_code, 404)
+
+    def test_no_pdf_before_the_quote_is_sent(self):
+        quote = Quote.objects.create(guest_email='a@example.com', status=Quote.SUBMITTED)
+        quote.pdf_file.name = 'quotes/INK-1.pdf'
+        quote.save(update_fields=['pdf_file'])
+        self.assertEqual(self.client.get(f'/q/{quote.access_token}/pdf/').status_code, 404)
+
+    # --- uploads -----------------------------------------------------------
+    def test_artwork_must_be_print_artwork(self):
+        from django.core.exceptions import ValidationError
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        from main.uploads import validate_artwork
+
+        validate_artwork(SimpleUploadedFile('logo.PNG', b'x'))
+        for name in ('page.html', 'image.svg', 'run.exe', 'noext'):
+            with self.assertRaises(ValidationError, msg=name):
+                validate_artwork(SimpleUploadedFile(name, b'x'))
+
+    @override_settings(MAX_ARTWORK_UPLOAD_BYTES=10)
+    def test_artwork_has_a_size_limit(self):
+        from django.core.exceptions import ValidationError
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        from main.uploads import validate_artwork
+
+        with self.assertRaises(ValidationError):
+            validate_artwork(SimpleUploadedFile('big.pdf', b'x' * 11))
+
+    # --- quote visibility ----------------------------------------------------
+    def test_signing_up_with_someone_elses_email_does_not_reveal_their_guest_quotes(self):
+        from django.contrib.auth.models import User
+
+        from main.views import quotes_for_user
+
+        Quote.objects.create(guest_email='victim@example.com', status=Quote.SENT)
+        user = User.objects.create_user('attacker', 'victim@example.com', 'pw-Att-123!')
+        Customer.objects.get_or_create(user=user)
+        self.assertFalse(quotes_for_user(user).exists())
+
+    def test_opening_the_emailed_link_while_signed_in_claims_the_guest_quote(self):
+        from django.contrib.auth.models import User
+
+        from main.views import quotes_for_user
+
+        quote = Quote.objects.create(guest_email='Owner@example.com', status=Quote.SENT)
+        user = User.objects.create_user('owner', 'owner@example.com', 'pw-Own-123!')
+        Customer.objects.get_or_create(user=user)
+        self.client.force_login(user)
+        self.client.get(f'/q/{quote.access_token}/')
+        self.assertEqual(list(quotes_for_user(user)), [quote])
+
+    # --- sign-in throttling ---------------------------------------------------
+    @override_settings(LOGIN_FAILURES_PER_ACCOUNT=3)
+    def test_sign_in_locks_after_repeated_failures_even_with_the_right_password(self):
+        from django.contrib.auth import authenticate
+        from django.contrib.auth.models import User
+
+        User.objects.create_user('ada', 'ada@example.com', 'right-Pass-123!')
+        request = RequestFactory().post('/accounts/login/')
+        for _ in range(3):
+            self.assertIsNone(authenticate(request, username='ada', password='wrong'))
+        self.assertIsNone(authenticate(request, username='ada', password='right-Pass-123!'))
+
+    @override_settings(LOGIN_FAILURES_PER_ACCOUNT=2)
+    def test_locked_sign_in_says_so(self):
+        from django.contrib.auth.models import User
+
+        User.objects.create_user('ada', 'ada@example.com', 'right-Pass-123!')
+        for _ in range(2):
+            self.client.post('/accounts/login/', {'username': 'ada', 'password': 'wrong'})
+        response = self.client.post('/accounts/login/', {'username': 'ada', 'password': 'right-Pass-123!'})
+        self.assertContains(response, 'Too many sign-in attempts')
+
+    def test_a_successful_sign_in_clears_the_account_count(self):
+        from django.contrib.auth import authenticate
+        from django.contrib.auth.models import User
+
+        from main import throttle
+
+        User.objects.create_user('ada', 'ada@example.com', 'right-Pass-123!')
+        request = RequestFactory().post('/accounts/login/')
+        authenticate(request, username='ada', password='wrong')
+        self.assertIsNotNone(authenticate(request, username='ada', password='right-Pass-123!'))
+        self.assertEqual(throttle.count('login-account', 'ada'), 0)
+
+    def test_client_address_trusts_only_the_last_forwarded_entry(self):
+        from main.throttle import client_address
+
+        request = RequestFactory().get('/', HTTP_X_FORWARDED_FOR='6.6.6.6, 203.0.113.9:51234')
+        self.assertEqual(client_address(request), '203.0.113.9')
+
+    # --- public forms -----------------------------------------------------------
+    def test_contact_form_is_rate_limited(self):
+        data = {'name': 'A', 'email': 'a@example.com', 'message': 'Hello there'}
+        for _ in range(5):
+            self.client.post('/contact/', data)
+        self.assertEqual(self.client.post('/contact/', data).status_code, 429)
+
+    def test_contact_text_cannot_ping_the_slack_channel(self):
+        from main.views import slack_escape
+
+        self.assertEqual(slack_escape('<!channel> & <http://x|y>'), '&lt;!channel&gt; &amp; &lt;http://x|y&gt;')
+
+    @override_settings(SITE_URL='https://inkprosamoa.com',
+                       ALLOWED_HOSTS=['inkprosamoa.com', 'evil.example'])
+    def test_password_reset_link_uses_the_site_address_not_the_host_header(self):
+        from django.contrib.auth.models import User
+        from django.core import mail
+
+        User.objects.create_user('ada', 'ada@example.com', 'right-Pass-123!')
+        self.client.post('/accounts/password-reset/', {'email': 'ada@example.com'},
+                         HTTP_HOST='evil.example')
+        self.assertEqual(len(mail.outbox), 1)
+        body = mail.outbox[0].body
+        self.assertIn('https://inkprosamoa.com/accounts/password-reset/', body)
+        self.assertNotIn('evil.example', body)
+
+    def test_password_reset_is_rate_limited_silently(self):
+        from django.contrib.auth.models import User
+        from django.core import mail
+
+        User.objects.create_user('ada', 'ada@example.com', 'right-Pass-123!')
+        for _ in range(7):
+            response = self.client.post('/accounts/password-reset/', {'email': 'ada@example.com'})
+            self.assertEqual(response.status_code, 302)
+        self.assertEqual(len(mail.outbox), 5)
+
+    # --- platform and settings ---------------------------------------------------
+    @override_settings(ALLOWED_HOSTS=['inkprosamoa.com'])
+    def test_probes_are_answered_for_any_host(self):
+        response = self.client.get('/robots933456.txt', HTTP_HOST='169.254.1.1')
+        self.assertEqual(response.status_code, 200)
+
+    def test_secret_key_is_never_the_published_one_on_app_service(self):
+        import tempfile
+
+        from inkpro.secret import DEV_SECRET_KEY, resolve_secret_key
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / 'key'
+            first = resolve_secret_key('', True, path)
+            self.assertNotEqual(first, DEV_SECRET_KEY)
+            self.assertGreaterEqual(len(first), 50)
+            self.assertEqual(resolve_secret_key(DEV_SECRET_KEY, True, path), first)
+        self.assertEqual(resolve_secret_key('explicit', True), 'explicit')
+        self.assertEqual(resolve_secret_key('', False), DEV_SECRET_KEY)
+

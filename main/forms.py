@@ -91,6 +91,15 @@ class QuoteItemForm(forms.ModelForm):
         self.fields['artwork'].required = False
         style(self.fields)
 
+    def clean_artwork(self):
+        from .uploads import validate_artwork
+
+        artwork = self.cleaned_data.get('artwork')
+        # Only a fresh upload is checked; a file already on the item stays.
+        if artwork and hasattr(artwork, 'content_type'):
+            validate_artwork(artwork)
+        return artwork
+
     def clean(self):
         cleaned = super().clean()
         rule = cleaned.get('pricing_rule')
@@ -600,6 +609,18 @@ class StyledAuthenticationForm(AuthenticationForm):
         )
         self.fields['password'].widget.attrs['autocomplete'] = 'current-password'
         style(self.fields)
+
+    def clean(self):
+        from .auth_backends import login_locked
+
+        username = (self.cleaned_data.get('username') or '').strip()
+        if username and login_locked(self.request, username):
+            raise forms.ValidationError(
+                'Too many sign-in attempts. Please wait 15 minutes and try again, '
+                'or reset your password.',
+                code='locked',
+            )
+        return super().clean()
 
 
 class StyledPasswordResetForm(PasswordResetForm):

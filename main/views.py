@@ -12,7 +12,7 @@ from django.templatetags.static import static
 from django.urls import reverse_lazy
 from django.views.decorators.http import require_POST
 
-from . import pricing
+from . import pricing, throttle
 from .emails import post_to_slack
 from .forms import (
     ContactForm,
@@ -125,12 +125,28 @@ def gallery(request):
     )
 
 
+def slack_escape(text):
+    """Make visitor-typed text plain in a Slack message: without this, a
+    message could ping the whole channel (<!channel>) or show a disguised
+    link (<https://evil.example|Your invoice>)."""
+    return str(text).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+
+
+def too_many_requests(request, template, context):
+    """The page again, with a "slow down" message, as a 429."""
+    messages.error(request, 'Too many attempts from your connection. Please wait a while and try again.')
+    return render(request, template, context, status=429)
+
+
 def contact(request):
     form = ContactForm(request.POST or None)
+    if request.method == 'POST' and throttle.over_limit(request, 'contact', 5, 10 * 60):
+        return too_many_requests(request, 'main/contact.html', {'form': form})
     if request.method == 'POST' and form.is_valid():
         data = form.cleaned_data
         post_to_slack(
-            f'*Contact form* {data["name"]} <{data["email"]}>\n{data["message"]}'
+            f'*Contact form* {slack_escape(data["name"])} &lt;{slack_escape(data["email"])}&gt;\n'
+            f'{slack_escape(data["message"])}'
         )
         messages.success(request, 'Thanks — we’ll be in touch shortly.')
         return redirect('contact')
@@ -233,6 +249,10 @@ def quote_review(request):
         return redirect('quote_builder')
 
     form = QuoteSubmitForm(request.POST or None, instance=quote, user=request.user)
+    if request.method == 'POST' and throttle.over_limit(request, 'quote-submit', 10, 60 * 60):
+        return too_many_requests(
+            request, 'main/quote/step_review.html', {'form': form, 'step': 3, **quote_context(quote)}
+        )
     if request.method == 'POST' and form.is_valid():
         quote = form.save(commit=False)
         quote.urgent_fee = rush_fee() if quote.is_urgent else 0
@@ -330,6 +350,7 @@ def public_quote(request, token):
     )
     if quote.status not in Quote.CUSTOMER_VISIBLE:
         return render(request, 'main/quote/not_ready.html', {'quote': quote}, status=403)
+    claim_guest_quote(request, quote)
     return render(
         request,
         'main/quote/public.html',
@@ -423,6 +444,8 @@ def create_invoice_for_quote(quote):
 # --- accounts ---------------------------------------------------------------
 def signup(request):
     form = SignUpForm(request.POST or None)
+    if request.method == 'POST' and throttle.over_limit(request, 'signup', 10, 60 * 60):
+        return too_many_requests(request, 'main/account/signup.html', {'form': form})
     if request.method == 'POST' and form.is_valid():
         user = form.save()
         from django.contrib.auth.models import Group
@@ -444,20 +467,36 @@ def signup(request):
 
 
 def quotes_for_user(user):
-    """Quotes this user may see: their own customer record, plus guest quotes
-    they raised under the same email before signing up.
+    """Quotes this user may see: those on their own customer record.
 
-    Built as an explicit OR of only the clauses that apply. A naive
-    ``Q(customer=customer)`` with ``customer=None`` would match every guest
-    quote in the database, so each clause is added only when it has a value.
+    Guest quotes are not matched by email address. Sign-up does not prove the
+    address belongs to the person signing up, so matching on it would let
+    anyone read another customer's guest quotes by registering with their
+    address. A guest quote joins an account instead when its owner opens its
+    emailed link while signed in (see claim_guest_quote), which proves they
+    can read that inbox.
+
+    A naive ``Q(customer=customer)`` with ``customer=None`` would match every
+    guest quote in the database, so the clause is added only with a customer.
     """
     customer = getattr(user, 'customer', None)
-    criteria = Q(pk__in=[])
+    if customer is None:
+        return Quote.objects.none()
+    return Quote.objects.filter(customer=customer)
+
+
+def claim_guest_quote(request, quote):
+    """Attach a guest quote to the signed-in visitor's account, when they
+    have opened its emailed (secret) link and it was raised under their email."""
+    user = request.user
+    if quote.customer_id or not user.is_authenticated or not user.email:
+        return
+    if (quote.guest_email or '').strip().lower() != user.email.strip().lower():
+        return
+    customer = getattr(user, 'customer', None)
     if customer is not None:
-        criteria |= Q(customer=customer)
-    if user.email:
-        criteria |= Q(guest_email__iexact=user.email)
-    return Quote.objects.filter(criteria)
+        quote.customer = customer
+        quote.save(update_fields=['customer'])
 
 
 @login_required
@@ -588,6 +627,35 @@ class BrandedPasswordResetView(auth_views.PasswordResetView):
     subject_template_name = 'main/email/password_reset_subject.txt'
     form_class = StyledPasswordResetForm
     success_url = reverse_lazy('password_reset_done')
+
+    def form_valid(self, form):
+        # Five reset emails an hour per address is plenty for a person and
+        # stops the form being used to flood someone's inbox. Over the limit
+        # the visitor sees the same "check your email" page, so the limit
+        # reveals nothing about which addresses have accounts.
+        if throttle.over_limit(self.request, 'password-reset', 5, 60 * 60):
+            return redirect(self.get_success_url())
+
+        # The emailed link is built on the site's own address (SITE_URL),
+        # never on the Host the request claimed: a forged Host would otherwise
+        # point the reset link, and its token, at an attacker's site.
+        # (Django's own view uses the request's Host, so it is not called.)
+        from urllib.parse import urlsplit
+
+        site = urlsplit(settings.SITE_URL)
+        local = (site.hostname or '') in ('localhost', '127.0.0.1', '')
+        form.save(
+            domain_override=None if local else site.netloc,
+            use_https=self.request.is_secure() if local else site.scheme == 'https',
+            token_generator=self.token_generator,
+            from_email=self.from_email,
+            email_template_name=self.email_template_name,
+            subject_template_name=self.subject_template_name,
+            request=self.request,
+            html_email_template_name=self.html_email_template_name,
+            extra_email_context=self.extra_email_context,
+        )
+        return redirect(self.get_success_url())
 
     @property
     def extra_email_context(self):

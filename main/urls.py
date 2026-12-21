@@ -1,7 +1,7 @@
 from django.contrib.auth import views as auth_views
 from django.urls import path, reverse_lazy
 
-from . import api, forms, views, views_staff
+from . import api, forms, views, views_files, views_staff
 
 urlpatterns = [
     # Marketing
@@ -23,6 +23,10 @@ urlpatterns = [
     # Public token-authenticated quote view
     path('q/<str:token>/', views.public_quote, name='public_quote'),
     path('q/<str:token>/respond/', views.public_quote_respond, name='public_quote_respond'),
+    path('q/<str:token>/pdf/', views_files.public_quote_pdf, name='public_quote_pdf'),
+    # Private uploads (artwork, quote documents): staff only. Public photos are
+    # served before this by MediaFilesMiddleware; see main/views_files.py.
+    path('media/<path:path>', views_files.private_media, name='private_media'),
     # Accounts
     path(
         'accounts/login/',

@@ -6,21 +6,33 @@ project runs straight after a clone; set ``DATABASE_URL`` to a ``postgres://``
 DSN to switch.
 """
 
+import os
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import environ
 
 from .database import resolve_database_url
-from .media import resolve_media_root
+from .media import on_azure_app_service, resolve_media_root
 from .origins import trusted_origins
+from .secret import resolve_secret_key
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+#: Running on Azure App Service, i.e. in production. There, a missing
+#: application setting must fall back to a safe value, never to a development
+#: one: the site once ran in production with DEBUG on and any Host accepted,
+#: simply because those settings had not been added in the portal.
+ON_APP_SERVICE = on_azure_app_service(os.environ)
+
+#: The public domain, used when App Service has no SITE_URL/ALLOWED_HOSTS set.
+PRODUCTION_DOMAIN = 'inkprosamoa.com'
+
 env = environ.Env(
-    DEBUG=(bool, True),
-    ALLOWED_HOSTS=(list, ['*']),
+    DEBUG=(bool, not ON_APP_SERVICE),
+    ALLOWED_HOSTS=(list, []),
     CSRF_TRUSTED_ORIGINS=(list, []),
-    SECRET_KEY=(str, 'django-insecure-inkpro-dev-key-change-me'),
+    SECRET_KEY=(str, ''),
     DATABASE_URL=(str, f'sqlite:///{BASE_DIR / "db.sqlite3"}'),
     CELERY_BROKER_URL=(str, ''),
     EMAIL_BACKEND=(str, 'django.core.mail.backends.console.EmailBackend'),
@@ -40,7 +52,7 @@ env = environ.Env(
     SLACK_WEBHOOK_URL=(str, ''),
     WEEKLY_REPORT_FROM_EMAIL=(str, 'InkPro Agent <agent@ahliki.com>'),
     WEEKLY_REPORT_SCHEDULER=(str, ''),
-    SITE_URL=(str, 'http://localhost:8000'),
+    SITE_URL=(str, f'https://{PRODUCTION_DOMAIN}' if ON_APP_SERVICE else 'http://localhost:8000'),
     GST_RATE=(str, '0.15'),
     QUOTE_VALID_DAYS=(int, 30),
     ENABLE_3D_HERO=(bool, False),
@@ -55,9 +67,36 @@ env = environ.Env(
 
 environ.Env.read_env(BASE_DIR / '.env')
 
-SECRET_KEY = env('SECRET_KEY')
-DEBUG = env('DEBUG')
-ALLOWED_HOSTS = env('ALLOWED_HOSTS')
+# Never the published development key in production: see secret.py.
+SECRET_KEY = resolve_secret_key(env('SECRET_KEY'), ON_APP_SERVICE)
+
+# Never on in production. Debug pages show tracebacks, local variables, SQL
+# and settings to anyone who can make a page fail, so on App Service DEBUG is
+# off even if an application setting asks for it.
+DEBUG = env('DEBUG') and not ON_APP_SERVICE
+
+
+def _default_hosts():
+    """Hosts to accept when ALLOWED_HOSTS is not set.
+
+    Locally, anything (it is only reachable from this machine). On App
+    Service, only the site's own names: accepting any Host lets an attacker
+    put their own domain into the links Django builds, password-reset links
+    included, and so receive the reset token.
+    """
+    if not ON_APP_SERVICE:
+        return ['*']
+    hosts = [PRODUCTION_DOMAIN, f'www.{PRODUCTION_DOMAIN}']
+    site_host = urlsplit(env('SITE_URL')).hostname
+    if site_host and site_host not in hosts:
+        hosts.append(site_host)
+    azure_host = os.environ.get('WEBSITE_HOSTNAME', '')  # <app>.azurewebsites.net
+    if azure_host and azure_host not in hosts:
+        hosts.append(azure_host)
+    return hosts
+
+
+ALLOWED_HOSTS = env('ALLOWED_HOSTS') or _default_hosts()
 # A host trusted to serve the site is trusted to post to it; see origins.py.
 CSRF_TRUSTED_ORIGINS = trusted_origins(
     ALLOWED_HOSTS, env('SITE_URL'), env('CSRF_TRUSTED_ORIGINS')
@@ -76,6 +115,10 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    # First, so App Service's own health and warm-up probes (which reach the
+    # container on its internal address, over plain HTTP) are answered before
+    # the Host check and the HTTPS redirect would turn them away.
+    'main.middleware.PlatformProbeMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     # Uploaded media. Django only routes MEDIA_URL when DEBUG is on, so without
@@ -282,6 +325,30 @@ REST_FRAMEWORK = {
 # every form POST. Tying that to DEBUG meant one unset environment variable
 # broke every form on the site, which is too sharp an edge to leave in place.
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
+# --- Uploads -----------------------------------------------------------------
+#: Largest artwork file a customer may upload (see main/uploads.py).
+MAX_ARTWORK_UPLOAD_BYTES = 25 * 1024 * 1024
+
+# --- Sessions and cookies ----------------------------------------------------
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = 'Lax'
+CSRF_COOKIE_SAMESITE = 'Lax'
+# A signed-in session lasts two weeks of inactivity at most (Django's default
+# is also two weeks, but stated here so it is a decision, not an accident).
+SESSION_COOKIE_AGE = 60 * 60 * 24 * 14
+
+# --- Response headers --------------------------------------------------------
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = 'same-origin'
+SECURE_CROSS_ORIGIN_OPENER_POLICY = 'same-origin'
+X_FRAME_OPTIONS = 'DENY'
+
+# --- Sign-in and form throttling (main/throttle.py) --------------------------
+#: Failed sign-ins allowed per account, and per client address, in the window.
+LOGIN_FAILURES_PER_ACCOUNT = 10
+LOGIN_FAILURES_PER_ADDRESS = 30
+LOGIN_FAILURE_WINDOW = 15 * 60
 
 if not DEBUG:  # pragma: no cover - production hardening
     SECURE_SSL_REDIRECT = True

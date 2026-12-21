@@ -834,10 +834,41 @@ WhiteNoise serves static files, so no separate static host is required.
 
 ---
 
+## Security
+
+What protects the site, and where it lives:
+
+- **Safe production defaults** (`inkpro/settings.py`). On App Service a
+  missing application setting falls back to a safe value: `DEBUG` is always
+  off, `ALLOWED_HOSTS` is the site's own names, `SITE_URL` is
+  https://inkprosamoa.com, and HTTPS, secure cookies and HSTS are on.
+- **Secret key** (`inkpro/secret.py`). Never the development key in the
+  repository: without a `SECRET_KEY` setting, App Service makes a random one
+  once and keeps it in `/home/site/.django_secret_key`.
+- **Private uploads** (`main/middleware.py`, `main/views_files.py`). Only the
+  product photos (`media/categories/`, `media/services/`) are public.
+  Customers' artwork and the quote PDFs are served only to staff, or to the
+  customer through their quote's secret link, and always as downloads.
+- **Upload checks** (`main/uploads.py`). Artwork must be a print or image
+  format, up to 25 MB.
+- **Rate limits** (`main/throttle.py`, `main/auth_backends.py`). Sign-in
+  (site and admin) locks for 15 minutes after 10 failures for an account or
+  30 from one address; the contact form, sign-up, password reset and quote
+  submission are limited per address.
+- **Password reset links** are built on `SITE_URL`, never on the request's
+  Host header.
+- **Guest quotes** are not shown to an account just because it has the same
+  email address (sign-up does not verify addresses); a guest quote joins an
+  account when its emailed link is opened while signed in.
+
+`manage.py check --deploy` and `manage.py deploycheck` should both pass
+against production.
+
 ## Before going live
 
 - [ ] `python manage.py deploycheck` passes against the production environment.
-- [ ] `SECRET_KEY` generated (`manage.py generate_secret_key`), `DEBUG=False`.
+- [ ] `SECRET_KEY` generated (`manage.py generate_secret_key`), `DEBUG=False`
+      (on App Service both are safe even if unset; see Security).
 - [ ] `ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS` name inkprosamoa.com, not `*`.
 - [ ] `DATABASE_URL` points at Postgres — **not** SQLite.
 - [ ] `WEBSITES_ENABLE_APP_SERVICE_STORAGE=true` and `MEDIA_ROOT=/home/site/media`.

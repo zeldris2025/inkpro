@@ -108,7 +108,7 @@
 
     {% if quote.pdf_file %}
     <div class="mt-8 text-center">
-      <a href="{{ quote.pdf_file.url }}" class="text-sm font-bold text-white/50 underline underline-offset-4 transition hover:text-ink-yellow">Download a copy</a>
+      <a href="{% url 'public_quote_pdf' quote.access_token %}" class="text-sm font-bold text-white/50 underline underline-offset-4 transition hover:text-ink-yellow">Download a copy</a>
     </div>
     {% endif %}
   </div>
