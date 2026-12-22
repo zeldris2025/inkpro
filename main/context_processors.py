@@ -101,6 +101,29 @@ def approval_alerts(user):
     }
 
 
+#: The only pages Google Analytics may measure. An allowlist, so a new page is
+#: private until someone decides otherwise: quote links and password resets
+#: carry access tokens in their URLs, which must never reach a third party.
+ANALYTICS_PAGES = {
+    'home', 'services', 'service_detail', 'about', 'gallery', 'contact',
+    'quote_builder', 'quote_configure', 'quote_review',
+}
+
+
+def analytics_id(request):
+    """The Google Analytics ID when this page view should be counted, else ''.
+
+    Staff are left out so the team's own browsing does not inflate the numbers.
+    """
+    match = getattr(request, 'resolver_match', None)
+    if match is None or match.view_name not in ANALYTICS_PAGES:
+        return ''
+    user = getattr(request, 'user', None)
+    if user and user.is_authenticated and user.is_staff:
+        return ''
+    return settings.GA_MEASUREMENT_ID
+
+
 def site_settings(request):
     user = getattr(request, 'user', None)
     return {
@@ -122,6 +145,7 @@ def site_settings(request):
         'APPLE_TOUCH_ICON_URL': _static_if_present(APPLE_TOUCH_ICON),
         'TAGLINE': TAGLINE,
         'ENABLE_3D_HERO': settings.ENABLE_3D_HERO,
+        'GA_MEASUREMENT_ID': analytics_id(request),
         'LAUNCH_PROMO_ENABLED': settings.LAUNCH_PROMO_ENABLED,
         'LAUNCH_PROMO_TEXT': settings.LAUNCH_PROMO_TEXT,
         'WHITE_SUNDAY': white_sunday_banner() if settings.WHITE_SUNDAY_BANNER else None,

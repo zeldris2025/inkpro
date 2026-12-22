@@ -56,6 +56,7 @@ env = environ.Env(
     GST_RATE=(str, '0.15'),
     QUOTE_VALID_DAYS=(int, 30),
     ENABLE_3D_HERO=(bool, False),
+    GA_MEASUREMENT_ID=(str, 'G-K4TB11CWV8' if ON_APP_SERVICE else ''),
     MEDIA_ROOT=(str, ''),
     CONN_MAX_AGE=(int, 0),
     LAUNCH_PROMO_ENABLED=(bool, True),
@@ -304,6 +305,12 @@ WHITE_SUNDAY_BANNER = env('WHITE_SUNDAY_BANNER')
 # ENABLE_3D_HERO=True to bring it back. The scene, its loader and the static
 # fallback illustration all remain in the codebase either way.
 ENABLE_3D_HERO = env('ENABLE_3D_HERO')
+
+# Google Analytics, for visitor numbers. Not a secret: it is in the page source.
+# On by default only on App Service, so local browsing is never counted. Set it
+# to an empty string to switch analytics off. Which pages are measured is
+# decided in main/context_processors.py.
+GA_MEASUREMENT_ID = env('GA_MEASUREMENT_ID')
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [

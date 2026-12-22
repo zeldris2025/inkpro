@@ -542,7 +542,8 @@ Everything is environment-driven via `django-environ`; see `.env.example`.
 SQLite is the zero-config default — set `DATABASE_URL` to a `postgres://` DSN to
 switch, with no code change. Key settings: `SECRET_KEY`, `DEBUG`,
 `ALLOWED_HOSTS`, `SITE_URL` (used to build the emailed quote links),
-`GST_RATE`, `QUOTE_VALID_DAYS`, `STAFF_NOTIFY_EMAILS`, `ENABLE_3D_HERO`.
+`GST_RATE`, `QUOTE_VALID_DAYS`, `STAFF_NOTIFY_EMAILS`, `ENABLE_3D_HERO`,
+`GA_MEASUREMENT_ID`.
 
 With `DEBUG=False`, SSL redirect, secure cookies and HSTS switch on
 automatically.

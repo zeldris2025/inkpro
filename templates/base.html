@@ -36,6 +36,7 @@ tailwind.config = {
 <script src="https://cdn.jsdelivr.net/npm/htmx.org@1.9.12/dist/htmx.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js" defer></script>
 {% block head_extra %}{% endblock %}
+{% if GA_MEASUREMENT_ID %}{% include "main/partials/_analytics.html" %}{% endif %}
 {% if WHITE_SUNDAY %}
 {# Before first paint, so a bar this browser has dismissed never flashes in. #}
 <script>try { if (localStorage.getItem('inkpro-white-sunday-{{ WHITE_SUNDAY.date|date:"Y" }}') === '1') document.documentElement.classList.add('ink-announce-dismissed'); } catch (e) {}</script>
@@ -203,6 +204,9 @@ frame, which made scrolling stutter.
   </div>
   <div class="border-t border-zinc-200 px-4 py-6 text-center text-xs text-zinc-500">
     &copy; {% now "Y" %} InkPro. All prices are in Samoan Tala ({{ CURRENCY_CODE }}) and include GST.
+    {% if GA_MEASUREMENT_ID %}
+    <p class="mt-2">We use Google Analytics cookies to count visits and see which pages are useful. <a href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener" class="underline transition hover:text-zinc-900">How Google uses this data</a></p>
+    {% endif %}
   </div>
 </footer>
 {% endblock %}

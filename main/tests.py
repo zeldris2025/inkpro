@@ -4660,3 +4660,36 @@ class SecurityHardeningTests(TestCase):
         self.assertEqual(resolve_secret_key('explicit', True), 'explicit')
         self.assertEqual(resolve_secret_key('', False), DEV_SECRET_KEY)
 
+
+@override_settings(GA_MEASUREMENT_ID='G-TEST123')
+class AnalyticsTests(TestCase):
+    """Visitors are counted on public pages; private URLs never reach Google."""
+
+    MARKER = 'googletagmanager.com'
+
+    def test_public_pages_are_measured(self):
+        for name in ('home', 'services', 'about', 'gallery', 'contact', 'quote_builder'):
+            with self.subTest(page=name):
+                response = self.client.get(reverse(name))
+                self.assertContains(response, self.MARKER)
+                self.assertContains(response, 'G-TEST123')
+                self.assertContains(response, 'Google Analytics cookies')
+
+    def test_pages_with_a_token_in_the_url_are_not_measured(self):
+        quote = Quote.objects.create(status=Quote.SENT)
+        response = self.client.get(reverse('public_quote', args=[quote.access_token]))
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, self.MARKER)
+        response = self.client.get(reverse('password_reset_confirm', args=['MQ', 'bad-token']))
+        self.assertNotContains(response, self.MARKER)
+
+    def test_account_pages_are_not_measured(self):
+        self.assertNotContains(self.client.get(reverse('login')), self.MARKER)
+
+    def test_staff_browsing_is_not_counted(self):
+        self.client.force_login(User.objects.create_user('team', password='x', is_staff=True))
+        self.assertNotContains(self.client.get(reverse('home')), self.MARKER)
+
+    @override_settings(GA_MEASUREMENT_ID='')
+    def test_blank_id_switches_it_off(self):
+        self.assertNotContains(self.client.get(reverse('home')), self.MARKER)

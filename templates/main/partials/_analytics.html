@@ -1,0 +1,25 @@
+{% comment %}
+Google Analytics. Included only on the public pages listed in
+ANALYTICS_PAGES (main/context_processors.py).
+
+The address is trimmed before it is sent: the quote builder's link carries the
+visitor's own words (?brief=), so only campaign tags are kept. A referrer from
+this site is cut to the bare domain, because the previous page may have been a
+private quote link with its token in the path.
+{% endcomment %}
+<script async src="https://www.googletagmanager.com/gtag/js?id={{ GA_MEASUREMENT_ID|urlencode }}"></script>
+<script>
+window.dataLayer = window.dataLayer || [];
+function gtag(){dataLayer.push(arguments);}
+(function () {
+  var kept = new URLSearchParams();
+  new URLSearchParams(location.search).forEach(function (value, key) {
+    if (/^(utm_[a-z_]+|gclid|gbraid|wbraid|fbclid)$/.test(key)) kept.append(key, value);
+  });
+  var query = kept.toString();
+  var config = { page_location: location.origin + location.pathname + (query ? '?' + query : '') };
+  if (document.referrer.indexOf(location.origin + '/') === 0) config.page_referrer = location.origin + '/';
+  gtag('js', new Date());
+  gtag('config', '{{ GA_MEASUREMENT_ID|escapejs }}', config);
+})();
+</script>
