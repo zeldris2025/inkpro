@@ -25,6 +25,7 @@ from main.models import (
     EmailTemplate,
     Invoice,
     InvalidTransition,
+    NotificationRecipient,
     PricingRule,
     Quote,
     QuoteItem,
@@ -3974,6 +3975,80 @@ class ApprovalWorkflowTests(TestCase):
         self.assertFalse(is_manager(self.staff))
 
 
+@override_settings(STAFF_NOTIFY_EMAILS=['office@example.com'])
+class NotificationRecipientTests(TestCase):
+    """Addresses added in the admin get the staff alerts they are ticked for."""
+
+    def setUp(self):
+        self.boss = User.objects.create_superuser('boss', 'boss@example.com', 'pw')
+        self.sam = User.objects.create_user('sam', 'sam@example.com', 'pw', is_staff=True)
+        self.extra = NotificationRecipient.objects.create(email='extra@example.com')
+
+    def new_quote(self, **kwargs):
+        with self.captureOnCommitCallbacks(execute=True):
+            return Quote.objects.create(
+                guest_name='Ada', guest_email='ada@example.com',
+                **{'status': Quote.SUBMITTED, **kwargs},
+            )
+
+    def test_every_alert_reaches_an_added_address_and_the_usual_people(self):
+        from main import emails
+
+        quote = self.new_quote()
+        self.assertEqual(mail.outbox[-1].to, ['office@example.com', 'extra@example.com'])
+
+        with self.captureOnCommitCallbacks(execute=True):
+            quote.transition_to(Quote.IN_REVIEW, user=self.sam)
+        self.assertIn('Approval needed', mail.outbox[-1].subject)
+        self.assertEqual(mail.outbox[-1].to, ['boss@example.com', 'extra@example.com'])
+
+        quote.transition_to(Quote.APPROVED, user=self.boss)
+        emails.notify_staff_quote_approved(quote, self.sam, False)
+        self.assertEqual(mail.outbox[-1].to, ['sam@example.com', 'extra@example.com'])
+
+        quote.status = Quote.DECLINED
+        emails.notify_staff_quote_response(quote)
+        self.assertEqual(mail.outbox[-1].to, ['office@example.com', 'extra@example.com'])
+
+        invoice = Invoice.objects.create(
+            client_name='Cafe', invoice_amount=Decimal('100'),
+            date=timezone.localdate() - timezone.timedelta(days=40),
+        )
+        emails.notify_staff_overdue([invoice], [])
+        self.assertEqual(mail.outbox[-1].to, ['office@example.com', 'extra@example.com'])
+
+    def test_approval_is_sent_even_when_the_manager_prepared_the_quote(self):
+        from main import emails
+
+        quote = self.new_quote(status=Quote.IN_REVIEW)
+        quote.transition_to(Quote.APPROVED, user=self.boss)
+        mail.outbox.clear()
+        self.assertTrue(emails.notify_staff_quote_approved(quote, self.boss, False))
+        self.assertEqual(mail.outbox[0].to, ['extra@example.com'])
+
+    def test_unticked_inactive_and_duplicate_addresses(self):
+        self.extra.new_quotes = False
+        self.extra.save()
+        NotificationRecipient.objects.create(email='off@example.com', is_active=False)
+        NotificationRecipient.objects.create(email='Office@example.com')
+        self.new_quote()
+        self.assertEqual([m.to for m in mail.outbox], [['office@example.com']])
+
+    def test_recipients_are_managed_in_the_admin(self):
+        self.client.force_login(self.boss)
+        self.client.post(reverse('admin:main_notificationrecipient_add'), {
+            'email': 'new@example.com', 'name': 'New Person', 'is_active': 'on', 'new_quotes': 'on',
+        })
+        added = NotificationRecipient.objects.get(email='new@example.com')
+        self.assertTrue(added.new_quotes)
+        self.assertFalse(added.approvals)
+
+        url = reverse('admin:main_notificationrecipient_changelist')
+        self.assertContains(self.client.get(url), 'office@example.com')
+        self.client.post(url, {'action': 'send_test_email', '_selected_action': [added.pk]})
+        self.assertEqual(mail.outbox[-1].to, ['new@example.com'])
+
+
 class MigrateOnBootTests(TestCase):
     """The app migrates itself on App Service, however gunicorn was started."""
 
@@ -4087,6 +4162,53 @@ class WeeklyReportTests(TestCase):
         self.assertEqual(monthly.occurrence(1), date(2026, 2, 28))
         self.assertEqual(monthly.occurrence(2), date(2026, 3, 31))
         self.assertEqual(monthly.period(11), (date(2026, 11, 30), date(2026, 12, 31)))
+
+    def test_chosen_days_of_the_week(self):
+        from datetime import date
+
+        from main.models import ReportSchedule
+        from main.weekly_report import send_report_if_due
+
+        # Mondays, Thursdays and Sundays, from Wednesday 2 Dec 2026.
+        schedule = self.schedule(repeat=ReportSchedule.CHOSEN_DAYS, send_days=[0, 3, 6],
+                                 start_date=date(2026, 12, 2))
+        self.assertEqual([schedule.occurrence(i) for i in range(-1, 5)], [
+            date(2026, 11, 30), date(2026, 12, 3), date(2026, 12, 6), date(2026, 12, 7),
+            date(2026, 12, 10), date(2026, 12, 13),
+        ])
+        # Every hour of three weeks: each send is found, and none is skipped or repeated.
+        moment, seen = self.at(2026, 12, 2, 0), []
+        for _ in range(21 * 24):
+            index = schedule.latest_index(moment)
+            self.assertLessEqual(schedule.send_at(index), moment)
+            self.assertGreater(schedule.send_at(index + 1), moment)
+            if schedule.due_index(moment) is not None and index not in seen:
+                seen.append(index)
+            moment += timezone.timedelta(hours=1)
+        self.assertEqual(seen, list(range(9)))
+
+        self.assertIsNone(send_report_if_due(self.at(2026, 12, 9, 8)))
+        self.assertIsNotNone(send_report_if_due(self.at(2026, 12, 10, 8)))
+        self.assertIsNone(send_report_if_due(self.at(2026, 12, 10, 9)))
+        self.assertEqual(mail.outbox[0].subject, 'InkPro scheduled report: 7 – 9 Dec 2026')
+
+    def test_schedule_admin_sets_the_days(self):
+        from main.models import ReportSchedule
+
+        self.client.force_login(User.objects.create_superuser('owner', 'owner@example.com', 'pw'))
+        url = reverse('admin:main_reportschedule_change', args=[1])
+        page = self.client.get(url)
+        for day in ('Monday', 'Sunday'):
+            self.assertContains(page, day)
+        form = {'is_enabled': 'on', 'repeat': 'CHOSEN_DAYS', 'send_days': ['1', '4'],
+                'start_date': '2026-11-23', 'send_time': '07:00', '_save': '1'}
+        self.assertEqual(self.client.post(url, form).status_code, 302)
+        self.assertEqual(ReportSchedule.load().send_days, [1, 4])
+        self.assertContains(self.client.get(url), 'value="4" id="id_send_days_4" checked')
+
+        self.assertContains(self.client.post(url, {**form, 'send_days': []}), 'Tick at least one day')
+        self.assertContains(self.client.post(url, {**form, 'repeat': 'WEEKLY'}), 'To use the ticked days')
+        self.assertEqual(ReportSchedule.load().send_days, [1, 4])
 
     def test_sends_once_from_the_agent_mailbox_with_pdf_and_png(self):
         from main.models import WeeklyReport

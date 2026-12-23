@@ -6,6 +6,7 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.urls import reverse
 from django.utils import timezone
@@ -1058,6 +1059,64 @@ class EmailTemplate(models.Model):
         return {'subject': fmt(self.subject), 'intro': fmt(self.intro), 'outro': fmt(self.outro)}
 
 
+class NotificationRecipient(models.Model):
+    """Someone who gets the staff alerts by email, as well as the usual people.
+
+    These addresses are added to whoever an alert already goes to (the office
+    inbox, the managers, the preparer); they never replace them.
+    """
+
+    #: The alert each field switches on, by email template.
+    FIELD_FOR_ALERT = {
+        EmailTemplate.STAFF_NEW_QUOTE: 'new_quotes',
+        EmailTemplate.MANAGER_APPROVAL_REQUEST: 'approval_requests',
+        EmailTemplate.STAFF_QUOTE_APPROVED: 'approvals',
+        EmailTemplate.STAFF_QUOTE_RESPONSE: 'customer_responses',
+        EmailTemplate.STAFF_OVERDUE_DIGEST: 'overdue_invoices',
+    }
+
+    email = models.EmailField(unique=True)
+    name = models.CharField(max_length=200, blank=True)
+    is_active = models.BooleanField(
+        'active',
+        default=True,
+        help_text='Untick to stop all of these emails without deleting the address.',
+    )
+    new_quotes = models.BooleanField(
+        'new quote requests', default=True, help_text='A customer asks for a quote.'
+    )
+    approval_requests = models.BooleanField(
+        'quotes waiting for approval',
+        default=True,
+        help_text='A quote goes into review, including every quote written by staff.',
+    )
+    approvals = models.BooleanField(
+        'quotes approved', default=True, help_text='A manager approves a quote.'
+    )
+    customer_responses = models.BooleanField(
+        'customer answers', default=True, help_text='A customer accepts or declines a quote.'
+    )
+    overdue_invoices = models.BooleanField(
+        'overdue invoices',
+        default=True,
+        help_text='The summary of overdue invoices, sent when payment reminders run.',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['email']
+        verbose_name = 'notification recipient'
+
+    def __str__(self):
+        return f'{self.name} <{self.email}>' if self.name else self.email
+
+    @classmethod
+    def emails_for(cls, alert):
+        """Active addresses that want *alert*, an ``EmailTemplate`` key."""
+        wanted = {'is_active': True, cls.FIELD_FOR_ALERT[alert]: True}
+        return list(cls.objects.filter(**wanted).values_list('email', flat=True))
+
+
 class ReportRecipient(models.Model):
     """Someone who gets the weekly report by email."""
 
@@ -1080,7 +1139,8 @@ class ReportSchedule(models.Model):
     """When the management report goes out: one row, edited in the admin.
 
     The report is sent at ``send_time`` (Apia time) on ``start_date`` and then
-    every day, week, fortnight or month after it. Each send covers the period
+    every day, week, fortnight or month after it, or on the days of the week
+    ticked in ``send_days`` from that date on. Each send covers the period
     since the previous one: a weekly report sent on a Monday covers Monday to
     Sunday just gone, a monthly one sent on the 1st covers the month before.
     """
@@ -1089,12 +1149,15 @@ class ReportSchedule(models.Model):
     WEEKLY = 'WEEKLY'
     FORTNIGHTLY = 'FORTNIGHTLY'
     MONTHLY = 'MONTHLY'
+    CHOSEN_DAYS = 'CHOSEN_DAYS'
     REPEAT_CHOICES = [
         (DAILY, 'Every day'),
         (WEEKLY, 'Every week'),
         (FORTNIGHTLY, 'Every two weeks'),
         (MONTHLY, 'Every month'),
+        (CHOSEN_DAYS, 'On chosen days of the week'),
     ]
+    WEEKDAY_CHOICES = list(enumerate(calendar.day_name))
     #: Days between sends, for the repeats that are a fixed number of days.
     REPEAT_DAYS = {DAILY: 1, WEEKLY: 7, FORTNIGHTLY: 14}
     #: (adjective, noun) for the report's wording: "Monthly", "vs previous month".
@@ -1103,6 +1166,7 @@ class ReportSchedule(models.Model):
         WEEKLY: ('weekly', 'week'),
         FORTNIGHTLY: ('fortnightly', 'fortnight'),
         MONTHLY: ('monthly', 'month'),
+        CHOSEN_DAYS: ('scheduled', 'period'),
     }
     #: A send is still made this long after its time (the site was down, say),
     #: but no later, so a schedule saved with a past date does not fire at once.
@@ -1113,10 +1177,18 @@ class ReportSchedule(models.Model):
         help_text='Untick to stop sending the report. Recipients are kept.',
     )
     repeat = models.CharField(max_length=20, choices=REPEAT_CHOICES, default=WEEKLY)
+    send_days = models.JSONField(
+        'send on',
+        default=list,
+        blank=True,
+        help_text='Used when Repeat is “On chosen days of the week”. Each report covers the days '
+        'since the one before it: ticked for Monday and Thursday, Monday’s covers Thursday to Sunday.',
+    )
     start_date = models.DateField(
         default=_next_monday,
         help_text='The first send. Later sends follow from it: a weekly report started on a '
-        'Monday goes every Monday; a monthly one started on the 1st goes on the 1st.',
+        'Monday goes every Monday; a monthly one started on the 1st goes on the 1st. With chosen '
+        'days, the first send is the first ticked day on or after this date.',
     )
     send_time = models.TimeField(default=time(7, 0), help_text='Apia time.')
     updated_at = models.DateTimeField(auto_now=True)
@@ -1128,7 +1200,21 @@ class ReportSchedule(models.Model):
     def __str__(self):
         if not self.is_enabled:
             return 'Report schedule (off)'
-        return f'{self.get_repeat_display()} at {self.send_time:%H:%M}, from {self.start_date:%d %b %Y}'
+        repeat = self.get_repeat_display()
+        if self.repeat == self.CHOSEN_DAYS:
+            repeat = 'Every ' + ', '.join(calendar.day_name[day] for day in sorted(self.send_days))
+        return f'{repeat} at {self.send_time:%H:%M}, from {self.start_date:%d %b %Y}'
+
+    def clean(self):
+        # Ticked days that a different repeat would ignore are refused rather
+        # than saved, so the report never goes out on days nobody expected.
+        if self.repeat == self.CHOSEN_DAYS and not self.send_days:
+            raise ValidationError({'send_days': 'Tick at least one day.'})
+        if self.repeat != self.CHOSEN_DAYS and self.send_days:
+            raise ValidationError({
+                'repeat': 'To use the ticked days, choose “On chosen days of the week”. '
+                'Otherwise untick them.'
+            })
 
     @classmethod
     def load(cls):
@@ -1145,10 +1231,19 @@ class ReportSchedule(models.Model):
         return self.WORDS[self.repeat][1]
 
     # -- the date arithmetic -------------------------------------------------
+    def _day_offsets(self):
+        """Days from ``start_date`` to each chosen weekday's first send, in order."""
+        first = self.start_date.weekday()
+        return sorted({(day - first) % 7 for day in self.send_days}) or [0]
+
     def occurrence(self, index):
         """Date of send number *index* (0 is the first; negative goes back before it)."""
         if self.repeat == self.MONTHLY:
             return _add_months(self.start_date, index)
+        if self.repeat == self.CHOSEN_DAYS:
+            offsets = self._day_offsets()
+            weeks, position = divmod(index, len(offsets))
+            return self.start_date + timedelta(days=7 * weeks + offsets[position])
         return self.start_date + timedelta(days=self.REPEAT_DAYS[self.repeat] * index)
 
     def send_at(self, index):
@@ -1165,6 +1260,8 @@ class ReportSchedule(models.Model):
         local = timezone.localtime(now).date()
         if self.repeat == self.MONTHLY:
             index = (local.year - self.start_date.year) * 12 + local.month - self.start_date.month
+        elif self.repeat == self.CHOSEN_DAYS:
+            index = (local - self.start_date).days // 7 * len(self._day_offsets())
         else:
             index = (local - self.start_date).days // self.REPEAT_DAYS[self.repeat]
         while self.send_at(index) > now:

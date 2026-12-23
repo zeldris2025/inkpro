@@ -1,7 +1,8 @@
 """The management report: a one-page summary, emailed on a schedule.
 
 When it goes out is set in the admin under *Report schedule*: a first send
-date, a time (Apia) and a repeat (daily, weekly, fortnightly or monthly). Each
+date, a time (Apia) and a repeat (daily, weekly, fortnightly, monthly, or on
+chosen days of the week). Each
 send covers the period since the previous one and goes to the addresses under
 *Report recipients*, from ``WEEKLY_REPORT_FROM_EMAIL``. The email body shows
 the report as an image, and the report is attached as a PDF and a PNG.

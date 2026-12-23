@@ -1,6 +1,9 @@
 """Django admin — the owner's control surface for pricing, roles and email copy."""
 
+from django import forms
+from django.conf import settings
 from django.contrib import admin, messages
+from django.core.mail import send_mail
 from django.urls import reverse
 from django.utils.html import format_html
 
@@ -9,6 +12,7 @@ from .models import (
     Customer,
     EmailTemplate,
     Invoice,
+    NotificationRecipient,
     PricingRule,
     Quote,
     QuoteItem,
@@ -197,11 +201,63 @@ class EmailTemplateAdmin(admin.ModelAdmin):
     list_filter = ('is_active',)
 
 
+@admin.register(NotificationRecipient)
+class NotificationRecipientAdmin(admin.ModelAdmin):
+    """Who else gets the staff alerts about quotes and overdue invoices."""
+
+    ALERT_FIELDS = tuple(NotificationRecipient.FIELD_FOR_ALERT.values())
+
+    list_display = ('email', 'name', 'is_active', *ALERT_FIELDS)
+    list_editable = ('is_active', *ALERT_FIELDS)
+    search_fields = ('email', 'name')
+    fieldsets = [
+        (None, {'fields': ('email', 'name', 'is_active')}),
+        ('Send an email when', {'fields': ALERT_FIELDS}),
+    ]
+    actions = ['send_test_email']
+
+    def changelist_view(self, request, extra_context=None):
+        office = ', '.join(settings.STAFF_NOTIFY_EMAILS)
+        subtitle = 'These people get the staff emails as well as the usual staff and managers.'
+        if office:
+            subtitle += f' The office inbox ({office}) is set on the server and stays on.'
+        return super().changelist_view(request, {'subtitle': subtitle, **(extra_context or {})})
+
+    @admin.action(description='Send a test email to the selected')
+    def send_test_email(self, request, queryset):
+        recipients = list(queryset.values_list('email', flat=True))
+        try:
+            send_mail(
+                'InkPro test email',
+                'This is a test. InkPro notifications will arrive at this address.',
+                settings.DEFAULT_FROM_EMAIL,
+                recipients,
+            )
+        except Exception as exc:
+            self.message_user(request, f'The test could not be sent: {exc}', messages.ERROR)
+            return
+        self.message_user(request, f'Test email sent to {", ".join(recipients)}.')
+
+
+class ReportScheduleForm(forms.ModelForm):
+    """Shows the send days as Monday-to-Sunday tick boxes."""
+
+    send_days = forms.TypedMultipleChoiceField(
+        label='Send on',
+        choices=ReportSchedule.WEEKDAY_CHOICES,
+        coerce=int,
+        required=False,
+        widget=forms.CheckboxSelectMultiple,
+        help_text=ReportSchedule._meta.get_field('send_days').help_text,
+    )
+
+
 @admin.register(ReportSchedule)
 class ReportScheduleAdmin(admin.ModelAdmin):
     """When the management report goes out. There is only ever one schedule."""
 
-    fields = ('is_enabled', 'repeat', 'start_date', 'send_time', 'next_send', 'next_covers')
+    form = ReportScheduleForm
+    fields = ('is_enabled', 'repeat', 'send_days', 'start_date', 'send_time', 'next_send', 'next_covers')
     readonly_fields = ('next_send', 'next_covers')
 
     def has_add_permission(self, request):

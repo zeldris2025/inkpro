@@ -16,7 +16,7 @@ from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils.html import strip_tags
 
-from .models import EmailTemplate
+from .models import EmailTemplate, NotificationRecipient
 
 logger = logging.getLogger(__name__)
 
@@ -145,6 +145,14 @@ def send_branded_email(*, to, key, template, context, attachments=None, from_ema
     return True
 
 
+def with_extra_recipients(alert, usual):
+    """*usual* plus everyone the admin lists for *alert*, each address once."""
+    unique = {}
+    for address in [*usual, *NotificationRecipient.emails_for(alert)]:
+        unique.setdefault(address.lower(), address)
+    return list(unique.values())
+
+
 # -- quote flow --------------------------------------------------------------
 def send_quote_received(quote):
     """Acknowledge a freshly submitted request to the customer."""
@@ -162,7 +170,7 @@ def notify_staff_new_quote(quote):
     """Tell the team a request is waiting, by email and optionally Slack."""
     staff_url = f"{settings.SITE_URL}{reverse('staff_quote_detail', args=[quote.pk])}"
     sent = send_branded_email(
-        to=list(settings.STAFF_NOTIFY_EMAILS),
+        to=with_extra_recipients(EmailTemplate.STAFF_NEW_QUOTE, settings.STAFF_NOTIFY_EMAILS),
         key=EmailTemplate.STAFF_NEW_QUOTE,
         template='main/email/staff_new_quote.html',
         context={'quote': quote, 'staff_url': staff_url},
@@ -231,7 +239,7 @@ def notify_staff_quote_response(quote):
     decision = 'accepted' if accepted else 'declined'
     staff_url = f"{settings.SITE_URL}{reverse('staff_quote_detail', args=[quote.pk])}"
     sent = send_branded_email(
-        to=list(settings.STAFF_NOTIFY_EMAILS),
+        to=with_extra_recipients(EmailTemplate.STAFF_QUOTE_RESPONSE, settings.STAFF_NOTIFY_EMAILS),
         key=EmailTemplate.STAFF_QUOTE_RESPONSE,
         template='main/email/staff_quote_response.html',
         context={'quote': quote, 'accepted': accepted, 'staff_url': staff_url},
@@ -258,7 +266,8 @@ def notify_managers_approval_request(quote):
 
     Whoever put the quote into review is left off, so a manager writing their
     own quote is not alerted about it. With no manager email on file the alert
-    falls back to the office inbox rather than going nowhere.
+    falls back to the office inbox rather than going nowhere. Notification
+    recipients set in the admin asked for these alerts, so they always get them.
     """
     from .permissions import manager_emails
 
@@ -268,7 +277,7 @@ def notify_managers_approval_request(quote):
     if not recipients and not manager_emails():
         recipients = list(settings.STAFF_NOTIFY_EMAILS)
     sent = send_branded_email(
-        to=recipients,
+        to=with_extra_recipients(EmailTemplate.MANAGER_APPROVAL_REQUEST, recipients),
         key=EmailTemplate.MANAGER_APPROVAL_REQUEST,
         template='main/email/manager_approval_request.html',
         context={'quote': quote, 'staff_url': staff_url, 'preparer': preparer},
@@ -284,13 +293,18 @@ def notify_managers_approval_request(quote):
 
 
 def notify_staff_quote_approved(quote, preparer, sent_to_customer):
-    """Tell the staff member who prepared a quote that a manager approved it."""
+    """Tell whoever prepared a quote, and the notification recipients, it was approved.
+
+    A manager approving their own quote is not told about it as its preparer.
+    """
     approver = quote.approved_by
-    if preparer is None or not preparer.email or preparer == approver:
+    usual = [preparer.email] if preparer and preparer.email and preparer != approver else []
+    recipients = with_extra_recipients(EmailTemplate.STAFF_QUOTE_APPROVED, usual)
+    if not recipients:
         return False
     staff_url = f"{settings.SITE_URL}{reverse('staff_quote_detail', args=[quote.pk])}"
     return send_branded_email(
-        to=preparer.email,
+        to=recipients,
         key=EmailTemplate.STAFF_QUOTE_APPROVED,
         template='main/email/staff_quote_approved.html',
         context={'quote': quote, 'staff_url': staff_url, 'sent_to_customer': sent_to_customer},
@@ -325,7 +339,7 @@ def notify_staff_overdue(overdue, reminded):
     unreachable = [invoice for invoice in overdue if not invoice.contact_email]
     total = sum((invoice.balance for invoice in overdue), 0)
     return send_branded_email(
-        to=list(settings.STAFF_NOTIFY_EMAILS),
+        to=with_extra_recipients(EmailTemplate.STAFF_OVERDUE_DIGEST, settings.STAFF_NOTIFY_EMAILS),
         key=EmailTemplate.STAFF_OVERDUE_DIGEST,
         template='main/email/staff_overdue_digest.html',
         context={

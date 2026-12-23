@@ -384,6 +384,12 @@ your approval" badge. When a manager approves, the staff member who put the
 quote up for review is emailed. With no manager email on file, approval alerts
 go to `STAFF_NOTIFY_EMAILS` instead.
 
+**Extra recipients.** Add anyone else who should hear about quotes under
+*Admin › Notification recipients*, and tick which emails they get: new
+requests, quotes waiting for approval, approvals, customer answers and the
+overdue invoice summary. They are added to the people above, not swapped for
+them. The scheduled reports have recipient lists of their own.
+
 ---
 
 ## Email
@@ -401,7 +407,8 @@ Sent on:
 - **Overdue invoices** — a weekday-morning Celery Beat reminder.
 - **Management report** — a one-page summary with charts, on the schedule set
   under *Admin › Report schedule* (first send date, time, and a daily, weekly,
-  fortnightly or monthly repeat; weekly on Mondays at 7am to start with), to
+  fortnightly or monthly repeat, or any days ticked from Monday to Sunday;
+  weekly on Mondays at 7am to start with), to
   everyone under *Admin › Report recipients*. It comes from
   `WEEKLY_REPORT_FROM_EMAIL` (`agent@ahliki.com`), shows the report as an image
   in the email body, and attaches it as a PDF and a PNG. See below.
