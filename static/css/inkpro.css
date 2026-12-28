@@ -82,21 +82,11 @@
   background-size: 56px 56px;
 }
 
-/* --- scroll reveal ------------------------------------------------------
-   Elements start hidden and are revealed by GSAP ScrollTrigger. The
-   `no-js`/reduced-motion guards in inkpro.js reveal everything immediately so
-   content is never trapped behind an animation that will not run. */
-.reveal { opacity: 0; transform: translateY(28px); }
-.reveal-ready .reveal { will-change: opacity, transform; }
-/* Parallax layers move every scroll frame. Several are large blurred blobs:
-   as their own layers they are blurred once and only moved afterwards,
-   rather than repainted on every frame. */
-[data-parallax] { will-change: transform; }
+/* In-page links land clear of the fixed header. */
+html:has([data-ink-header]) { scroll-padding-top: 8rem; }
 
 @media (prefers-reduced-motion: reduce) {
-  .reveal { opacity: 1 !important; transform: none !important; }
   .ink-card, .ink-btn { transition: none !important; }
-  html { scroll-behavior: auto; }
 }
 
 /* --- ink splatter click effect ------------------------------------------ */
@@ -143,8 +133,6 @@
 .has-3d [data-hero] [data-hero-blob] { opacity: 0.45; }
 .has-3d [data-hero] .halftone { opacity: 0.18; }
 
-/* The fallback illustration drifts gently with the existing parallax hook. */
-#ink3d-fallback img { will-change: transform; }
 
 @media (prefers-reduced-motion: reduce) {
   #ink3d-fallback img { transform: translate(-50%, -50%) !important; }

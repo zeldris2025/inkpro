@@ -13,10 +13,10 @@
 
 <section class="pb-24">
   {# One lightbox instance for the whole page; each thumbnail feeds it. #}
-  <div data-reveal-group class="mx-auto max-w-7xl space-y-6 px-4 sm:px-6"
+  <div class="mx-auto max-w-7xl space-y-6 px-4 sm:px-6"
        x-data="{ open: false, current: null }">
     {% for category in categories %}
-    <article class="reveal ink-card overflow-hidden">
+    <article class="ink-card overflow-hidden">
       <div class="grid gap-6 p-7 lg:grid-cols-3 lg:gap-10">
         <div class="lg:col-span-1">
           <h2 class="font-display text-2xl leading-tight">{{ category.name }}</h2>
@@ -74,7 +74,7 @@
 
     {% include "main/partials/_lightbox.html" %}
 
-    <div class="reveal rounded-2xl border border-ink-magenta/30 bg-ink-magenta/10 p-7">
+    <div class="rounded-2xl border border-ink-magenta/30 bg-ink-magenta/10 p-7">
       <h3 class="font-display text-xl text-ink-magenta">Need it today?</h3>
       <p class="mt-2 text-sm text-white/70">Same-day and rush jobs carry an urgency fee of <strong class="text-white">$50 – $100</strong> on top of the normal price, depending on the job. Tick the urgent box in the quote builder and we'll confirm the exact figure.</p>
     </div>

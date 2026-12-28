@@ -26,11 +26,11 @@ from the rate card. Filterable by category, with a lightbox.{% endcomment %}
       {% endfor %}
     </div>
 
-    <div data-reveal-group class="columns-1 gap-5 sm:columns-2 lg:columns-3 [&>*]:mb-5">
+    <div class="columns-1 gap-5 sm:columns-2 lg:columns-3 [&>*]:mb-5">
       {% for image in images %}
       <button type="button"
               @click="current = { src: '{{ image.image.url }}', caption: '{{ image.caption|default:image.description|escapejs }}', category: '{{ image.category.name|escapejs }}' }; open = true"
-              class="reveal ink-card group block w-full break-inside-avoid overflow-hidden text-left"
+              class="ink-card group block w-full break-inside-avoid overflow-hidden text-left"
               aria-label="Enlarge: {{ image.description }}">
         <div class="relative overflow-hidden">
           <img src="{{ image.image.url }}" alt="{{ image.description }}" loading="lazy"

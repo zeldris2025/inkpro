@@ -4,7 +4,7 @@
    restyle the rest of the site: the original set body, header, footer, h1-h3,
    .btn and .wrap globally. Rules for the package's own header, footer and
    scroll-progress bar are left out (the site's header and footer are used),
-   as is html{scroll-behavior:smooth}, which fights Lenis. Otherwise the rules
+   as is html{scroll-behavior:smooth}. Otherwise the rules
    are the package's, unchanged; the few site-specific adjustments are at the
    end, marked. Regenerate by re-scoping a new package stylesheet rather than
    editing the rules above that marker. */

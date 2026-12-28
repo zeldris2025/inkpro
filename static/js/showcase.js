@@ -54,14 +54,60 @@
     });
   });
 
+  /** Starts downloading the 3D code while the page is still being read, so
+   * it is already here when boot() asks for it. The browser would otherwise
+   * find these files one after another: our module, then three.js inside it,
+   * then its addons' own imports. Low priority, so the page's styles and
+   * text still come first. The files are the ones in the page's import map. */
+  function preloadModules(module) {
+    var map = document.querySelector('script[type="importmap"]');
+    if (!module || !map) return;
+    var imports = JSON.parse(map.textContent).imports;
+    [module].concat(Object.keys(imports).map(function (name) { return imports[name]; }))
+      .filter(function (url) { return url.slice(-1) !== '/'; }) // a folder, not a file
+      .forEach(function (url) {
+        var link = document.createElement('link');
+        link.rel = 'modulepreload';
+        link.href = url;
+        link.setAttribute('fetchpriority', 'low');
+        document.head.appendChild(link);
+      });
+  }
+
+  /** The car (Vehicle Decals) is by far the biggest download on the page, and
+   * can be the hero's first model, so it too is fetched at once. The page
+   * gives its address only when a service uses it. showcase3d.js picks the
+   * bytes up from window.inkCarFile. A plain fetch, not a <link
+   * rel="preload">: a preload would hold up the page's load event. */
+  function prefetchCar(url) {
+    if (!url || !window.fetch) return;
+    window.inkCarFile = fetch(url, { priority: 'low' }).then(function (response) {
+      if (!response.ok) throw new Error('car.glb: HTTP ' + response.status);
+      return response.arrayBuffer();
+    });
+    window.inkCarFile.catch(function () {}); // the 3D falls back to loading it itself
+  }
+
+  /** Data Saver, or a 2G connection: no 3D, so nothing to download for it. */
+  function sparing() {
+    var connection = navigator.connection || {};
+    if (connection.saveData) return 'save-data';
+    if (/(^|-)2g$/.test(connection.effectiveType || '')) return 'slow-network';
+    return null;
+  }
+
+  var tag = document.currentScript;
+  if (tag && !sparing()) {
+    preloadModules(tag.dataset.module);
+    prefetchCar(tag.dataset.car);
+  }
+
   /** Reasons to keep the photos rather than load WebGL. Mirrors the hero
    * layer's gate (inkpro3d-loader.js), minus reduced motion: the showcase
    * is driven by the visitor, and with reduced motion its scenes simply hold
    * still instead of swaying and spinning. */
   function decline() {
-    var connection = navigator.connection || {};
-    if (connection.saveData) return 'save-data';
-    if (/(^|-)2g$/.test(connection.effectiveType || '')) return 'slow-network';
+    if (sparing()) return sparing();
     if (navigator.deviceMemory && navigator.deviceMemory < 2) return 'low-memory';
     try {
       var probe = document.createElement('canvas');
@@ -73,33 +119,6 @@
     return null;
   }
 
-  /** decline(), asked once: its WebGL probe costs a context each time. */
-  var declined;
-  function declineOnce() {
-    if (declined === undefined) declined = decline();
-    return declined;
-  }
-
-  /** The car (Vehicle Decals) is by far the biggest download on the page, so
-   * it is fetched as soon as the page is read, alongside everything else,
-   * rather than when its card or its turn in the hero comes up.
-   * showcase3d.js picks the bytes up from window.inkCarFile. A plain fetch,
-   * not a <link rel="preload">: a preload would hold up the page's load
-   * event, and with it the rest of the 3D. */
-  function prefetchCar() {
-    if (window.inkCarFile || declineOnce()) return;
-    var script = document.getElementById('showcase-config');
-    if (!script || !window.fetch) return;
-    var config = JSON.parse(script.textContent);
-    var wanted = config.car && (config.services || []).some(function (s) { return s.scene === 'car'; });
-    if (!wanted) return;
-    window.inkCarFile = fetch(config.car).then(function (response) {
-      if (!response.ok) throw new Error('car.glb: HTTP ' + response.status);
-      return response.arrayBuffer();
-    });
-    window.inkCarFile.catch(function () {}); // the 3D falls back to loading it itself
-  }
-
   function quality() {
     var coarse = window.matchMedia('(pointer: coarse)').matches;
     var small = Math.min(window.innerWidth, window.innerHeight) < 820;
@@ -108,7 +127,7 @@
   }
 
   function boot(root) {
-    var reason = declineOnce();
+    var reason = decline();
     var hero = document.querySelector('[data-hero-stage]');
     if (reason || !window.SHOWCASE_MODULE) {
       root.setAttribute('data-3d', 'skipped:' + (reason || 'no-module'));
@@ -138,13 +157,12 @@
     var root = document.querySelector('[data-showcase]');
     if (!root) return;
     if (!('IntersectionObserver' in window)) return; // photos only
-    prefetchCar();
-    // The hero at the top shows the same scenes: with it on the page, fetch
-    // three.js as soon as the page has loaded. (The cards' scenes are still
-    // each built only as they come near.)
+    // The hero at the top shows the same scenes: with it on the page, start
+    // the 3D as soon as the page has been painted once. Not on the load
+    // event, which waits for every image and third-party script. (The cards'
+    // scenes are built after the hero's first model is on show.)
     if (document.querySelector('[data-hero-stage]')) {
-      if (document.readyState === 'complete') boot(root);
-      else window.addEventListener('load', function () { boot(root); });
+      requestAnimationFrame(function () { setTimeout(function () { boot(root); }, 0); });
       return;
     }
     // Otherwise fetch three.js only once the section is getting close.

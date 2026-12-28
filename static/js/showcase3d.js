@@ -172,7 +172,7 @@ function hanger() {
 //   apply(key, value)            a choice from the chapter
 //   update(time, dt)             per frame while its card is on screen
 //   pick(raycaster)              optional: a tap on the scene
-//   onEnter()                    optional: each time its card scrolls into view
+//   onEnter()                    optional: each time it takes the hero's stage
 // ===========================================================================
 
 function teesScene(ctx, service) {
@@ -1206,7 +1206,6 @@ export function init({ root, config, quality = 'high' }) {
     const canvas = element.querySelector('.showcase-view-canvas');
     views.set(service.slug, {
       service, element, canvas, context: canvas.getContext('2d'),
-      card: element.closest('.showcase-card') || element,
       instance: null, visible: false, width: 0, height: 0,
     });
   });
@@ -1243,7 +1242,6 @@ export function init({ root, config, quality = 'high' }) {
     view.yaw = 0;
     view.yawTarget = 0;
     view.base = 0;
-    view.presence = reduced ? 1 : 0;
     view.lastMove = 0;
     view.ready = false;
     instance.group.scale.setScalar(0.001);
@@ -1359,23 +1357,8 @@ export function init({ root, config, quality = 'high' }) {
     entries.forEach((entry) => {
       const view = byElement.get(entry.target);
       view.visible = entry.isIntersecting;
-      if (view.visible && view.instance && view.instance.onEnter && !view.entered) {
-        view.entered = true;
-        view.instance.onEnter();
-      }
-      if (!view.visible) view.entered = false;
     });
   });
-  // The entrance plays as the card itself fades in (inkpro.js reveals cards
-  // on scroll), not while it is still invisible.
-  const revealed = new IntersectionObserver((entries) => {
-    entries.forEach((entry) => {
-      if (!entry.isIntersecting) return;
-      byElement.get(entry.target.querySelector('[data-showcase-view]')).revealed = true;
-      revealed.unobserve(entry.target);
-    });
-  }, { rootMargin: '0px 0px -12% 0px' });
-
   /** Drops to 1x resolution, for a device that is struggling to hold 60fps. */
   function lowerResolution() {
     pixelRatio = 1;
@@ -1425,8 +1408,10 @@ export function init({ root, config, quality = 'high' }) {
    * driver do it off the main thread), uploads its textures one per quiet
    * moment, then draws it once, unseen, in another (which sends its shapes
    * to the GPU). Resolves when its first real frame will draw without a
-   * stall. */
-  function warm(scene, camera) {
+   * stall. An `urgent` scene (the hero's first) does not wait for quiet
+   * moments: the visitor is looking at the space it will fill. */
+  function warm(scene, camera, urgent) {
+    const queue = urgent ? (job) => setTimeout(job, 0) : (job) => later(job, true);
     return renderer.compileAsync(scene, camera).then(() => new Promise((resolve) => {
       const textures = new Set();
       scene.traverse((object) => {
@@ -1448,10 +1433,10 @@ export function init({ root, config, quality = 'high' }) {
         culled.forEach((object) => { object.frustumCulled = true; });
         resolve();
       }
-      later(function upload() {
+      queue(function upload() {
         if (list.length) renderer.initTexture(list.shift());
-        later(list.length ? upload : rehearse, true);
-      }, true);
+        queue(list.length ? upload : rehearse);
+      });
     }));
   }
   const slow = { frames: 0, total: 0, checked: false };
@@ -1510,12 +1495,8 @@ export function init({ root, config, quality = 'high' }) {
       });
       camera.lookAt(view.lookAt);
 
-      // Entrance: rises and turns into place the first time it is seen.
-      if (view.revealed) view.presence = reduced ? 1 : damp(view.presence, 1, 3.5, dt);
-      const p = view.presence;
-      instance.group.scale.setScalar(0.8 + 0.2 * p);
-      instance.group.position.y = (1 - p) * -0.3;
-      instance.group.rotation.y = (1 - p) * -0.9;
+      // No entrance: a card's model is simply there when it scrolls in.
+      instance.group.scale.setScalar(1);
 
       const idle = !view.pointer.down && performance.now() - view.lastMove > 2500;
       if (idle && !reduced) {
@@ -1557,6 +1538,15 @@ export function init({ root, config, quality = 'high' }) {
     pointer: { down: false, x: 0 }, lean: new THREE.Vector2(),
   } : null;
 
+  // The hero's first model goes before everything else: the cards' scenes are
+  // not built until it is on show (or has failed, or is scrolled out of
+  // sight), as they would compete with it for the main thread and the GPU.
+  let heroSettled = () => {};
+  const heroFirst = hero ? new Promise((resolve) => {
+    heroSettled = resolve;
+    setTimeout(resolve, 6000); // never hold the cards for a stuck download
+  }) : Promise.resolve();
+
   /** The hero's own copy of a service's scene, built on first use. */
   function heroShow(slug) {
     if (hero.shows.has(slug)) return hero.shows.get(slug);
@@ -1566,6 +1556,7 @@ export function init({ root, config, quality = 'high' }) {
     const service = { ...base, picks: { ...(card ? card.service.picks : base.picks) } };
     const ctx = { renderer, logo, quality, reduced, config, progress() {} };
     const instance = (BUILDERS[service.scene] || cardScene)(ctx, service);
+    const first = !hero.shows.size;
     const show = {
       service, instance, scene: studio(), camera: new THREE.PerspectiveCamera(30, 1, 0.05, 50),
       lookAt: new THREE.Vector3(), lean: hero.lean, framed: false,
@@ -1575,8 +1566,8 @@ export function init({ root, config, quality = 'high' }) {
     instance.group.scale.setScalar(0.001);
     show.ready = false;
     Promise.resolve(instance.ready)
-      .then(() => warm(show.scene, show.camera))
-      .then(() => { show.ready = true; }, () => { show.failed = true; });
+      .then(() => warm(show.scene, show.camera, first))
+      .then(() => { show.ready = true; }, () => { show.failed = true; heroSettled(); });
     hero.shows.set(slug, show);
     return show;
   }
@@ -1616,6 +1607,7 @@ export function init({ root, config, quality = 'high' }) {
       show.entered = true;
       if (show.instance.onEnter) show.instance.onEnter();
       hero.element.setAttribute('data-3d', 'ready');
+      heroSettled();
     }
     // Build the next one while this one is on show, so it is ready in time.
     if (show.presence > 0.95) {
@@ -1703,7 +1695,10 @@ export function init({ root, config, quality = 'high' }) {
       hero.canvas.width = Math.round(hero.width * pixelRatio);
       hero.canvas.height = Math.round(hero.height * pixelRatio);
     }).observe(element);
-    new IntersectionObserver(([entry]) => { hero.visible = entry.isIntersecting; }).observe(element);
+    new IntersectionObserver(([entry]) => {
+      hero.visible = entry.isIntersecting;
+      if (!hero.visible) heroSettled();
+    }).observe(element);
     element.setAttribute('data-3d', 'loading');
   }
 
@@ -1714,11 +1709,12 @@ export function init({ root, config, quality = 'high' }) {
   Promise.all([fonts, logoReady]).then(() => {
     views.forEach((view) => {
       sizes.observe(view.element);
-      ahead.observe(view.element);
-      later(() => build(view)); // in page order, ready before it is reached
       onScreen.observe(view.element);
-      revealed.observe(view.card);
     });
     loop();
+    heroFirst.then(() => views.forEach((view) => {
+      ahead.observe(view.element);
+      later(() => build(view)); // in page order, ready before it is reached
+    }));
   });
 }

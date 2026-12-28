@@ -16,9 +16,9 @@
     </div>
 
     {% if quotes %}
-    <div data-reveal-group class="mt-10 space-y-4">
+    <div class="mt-10 space-y-4">
       {% for quote in quotes %}
-      <a href="{% url 'my_quote_detail' quote.pk %}" class="ink-card reveal flex flex-wrap items-center justify-between gap-4 p-6">
+      <a href="{% url 'my_quote_detail' quote.pk %}" class="ink-card flex flex-wrap items-center justify-between gap-4 p-6">
         <div class="min-w-0">
           <div class="flex items-center gap-3">
             <span class="font-display text-lg">{{ quote.quote_number }}</span>

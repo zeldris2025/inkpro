@@ -19,13 +19,13 @@
 <section class="pb-20">
   <div class="mx-auto max-w-5xl px-4 sm:px-6">
     {% if images %}
-    <h2 class="reveal font-display text-2xl">Recent work</h2>
-    <div data-reveal-group class="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+    <h2 class="font-display text-2xl">Recent work</h2>
+    <div class="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
          x-data="{ open: false, current: null }">
       {% for image in images %}
       <button type="button"
               @click="current = { src: '{{ image.image.url }}', caption: '{{ image.caption|default:image.description|escapejs }}', category: '{{ category.name|escapejs }}' }; open = true"
-              class="reveal ink-card group block overflow-hidden text-left"
+              class="ink-card group block overflow-hidden text-left"
               aria-label="Enlarge: {{ image.description }}">
         <div class="relative aspect-[4/3] overflow-hidden bg-white/5">
           <img src="{{ image.image.url }}" alt="{{ image.description }}" loading="lazy"
@@ -44,10 +44,10 @@
     </div>
     {% endif %}
 
-    <h2 class="reveal mt-16 font-display text-2xl">Pricing</h2>
-    <div data-reveal-group class="mt-6 grid gap-4 sm:grid-cols-2">
+    <h2 class="mt-16 font-display text-2xl">Pricing</h2>
+    <div class="mt-6 grid gap-4 sm:grid-cols-2">
       {% for rule in rules %}
-      <div class="reveal ink-card p-6">
+      <div class="ink-card p-6">
         <div class="flex items-start justify-between gap-4">
           <div>
             <h3 class="font-display text-lg">{{ rule.name }}</h3>
@@ -65,10 +65,10 @@
     </div>
 
     {% if related %}
-    <h2 class="reveal mt-16 font-display text-2xl">You might also need</h2>
-    <div data-reveal-group class="mt-6 grid gap-4 sm:grid-cols-3">
+    <h2 class="mt-16 font-display text-2xl">You might also need</h2>
+    <div class="mt-6 grid gap-4 sm:grid-cols-3">
       {% for other in related %}
-      <a href="{{ other.get_absolute_url }}" class="reveal ink-card group block overflow-hidden">
+      <a href="{{ other.get_absolute_url }}" class="ink-card group block overflow-hidden">
         {% if other.card_image %}
         <div class="aspect-[16/9] overflow-hidden bg-white/5">
           <img src="{{ other.card_image.url }}" alt="{{ other.name }}" loading="lazy"

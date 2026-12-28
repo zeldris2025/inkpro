@@ -297,9 +297,10 @@ price and the quote sidebar are HTMX fragments rendered by Django, so the figure
 on screen always comes from the same code that builds the quote. Alpine handles
 only local UI state — menus, toggles, the testimonial carousel.
 
-Animations degrade safely: if GSAP fails to load, or the visitor has
-`prefers-reduced-motion` set, `static/js/inkpro.js` clears the reveal classes
-immediately so no content is ever trapped behind an animation that will not run.
+Nothing on the page moves in response to scrolling: no smooth-scroll library, no
+fade-in reveals, no counters. The 3D models still turn by themselves and by
+dragging, except under `prefers-reduced-motion`. GSAP loads only with the
+optional layer below.
 
 > For a production deployment under sustained traffic, compile Tailwind to a
 > static stylesheet and self-host the libraries instead of using the Play CDN.
@@ -335,14 +336,22 @@ All geometry is procedural — the logo is the single texture the scene
 downloads — which keeps the polycount in the low thousands and the payload
 small.
 
+### three.js is served from this site
+
+`static/vendor/three-0.169.0/` holds three.js (MIT) and the five addons the
+homepage uses, unmodified, plus one helper GLTFLoader needs. The import map in
+`home.html` lists every file; `showcase.js` preloads them. To upgrade, add the
+new version's folder and update the map. A new `three/addons/...` import in
+`showcase3d.js` needs its file added in both places.
+
 ### It is progressive enhancement, not a dependency
 
 `inkpro3d-loader.js` is ~3KB and is the only `<script>` the page ships for this.
 It decides whether the device can afford the scene, and only then dynamically
 imports the Three.js bundle — **after** the `load` event and a
 `requestIdleCallback`. First paint of the hero and its quote CTA never waits on
-it. The scene is declined outright, leaving a static SVG illustration with CSS
-parallax in place, when any of these hold:
+it. The scene is declined outright, leaving a static SVG illustration in
+place, when any of these hold:
 
 - `prefers-reduced-motion: reduce`
 - Data Saver is on, or the connection reports 2G
@@ -355,8 +364,7 @@ antialiasing, fewer particles and coarser geometry. Rendering also stops
 entirely when the tab is hidden. A CDN failure is caught and leaves the page
 untouched.
 
-The existing GSAP scroll-reveals, stat counters and card animations are
-unchanged — this layer supplements them.
+GSAP and ScrollTrigger are loaded only when this layer is switched on.
 
 > The canvas fades in to 65% opacity (45% on mobile) by design: it is scenery
 > behind the copy, not the subject of the page.

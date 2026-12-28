@@ -1622,6 +1622,29 @@ class ServiceShowcaseTests(TestCase):
         self.assertContains(response, 'js/showcase.js')
         self.assertNotContains(response, '<script src="/static/js/showcase3d.js"')
         self.assertContains(response, 'window.SHOWCASE_MODULE')
+        # showcase.js preloads it from here, so it is not found late.
+        self.assertContains(response, 'data-module="/static/js/showcase3d.js"')
+
+    def test_the_car_is_fetched_early_only_when_a_service_uses_it(self):
+        early = 'data-car="/static/models/car.glb"'
+        self.assertContains(self.client.get(reverse('home')), early, count=1)
+        ServiceCategory.objects.filter(slug='vehicle-decals').update(is_active=False)
+        self.assertNotContains(self.client.get(reverse('home')), early)
+
+    def test_three_js_is_served_from_this_site(self):
+        from django.contrib.staticfiles import finders
+
+        body = self.client.get(reverse('home')).content.decode()
+        found = re.search(r'<script type="importmap">(.*?)</script>', body, re.S)
+        imports = json.loads(found.group(1))['imports']
+        for name, url in imports.items():
+            with self.subTest(name=name):
+                self.assertTrue(url.startswith('/static/'), url)
+                self.assertIsNotNone(finders.find(url[len('/static/'):]), url)
+        # Everything the 3D module imports by name is in the map.
+        module = pathlib.Path(finders.find('js/showcase3d.js')).read_text(encoding='utf-8')
+        for name in re.findall(r"^import .* from '([^']+)'", module, re.M):
+            self.assertIn(name, imports)
 
 
 class ShowroomHeroTests(TestCase):
@@ -1746,19 +1769,19 @@ class ShowroomHeroTests(TestCase):
         self.assertEqual(loose, [])
 
 
-class SmoothScrollTests(TestCase):
-    """Lenis eases scrolling on the public site only."""
+class NoScrollMotionTests(TestCase):
+    """The page scrolls natively and nothing animates in as it does."""
 
-    def test_public_pages_load_lenis(self):
+    def test_public_pages_have_no_scroll_effects(self):
         for name in ('home', 'services', 'about', 'gallery', 'contact', 'quote_builder'):
             with self.subTest(view=name):
-                self.assertContains(self.client.get(reverse(name)), 'lenis.min.js')
+                body = self.client.get(reverse(name)).content.decode()
+                for gone in ('lenis', 'gsap', 'scroll-smooth', 'data-reveal-group', 'data-parallax', 'data-count-to'):
+                    self.assertNotIn(gone, body)
+                self.assertNotRegex(body, r'class="(?:[^"]* )?reveal[ "]')
 
-    def test_staff_pages_keep_native_scrolling(self):
-        from django.template.loader import render_to_string
-
-        html = render_to_string('main/staff/base_staff.html', {'request': RequestFactory().get('/staff/')})
-        self.assertNotIn('lenis.min.js', html)
+    def test_the_stats_are_in_the_page_not_counted_up(self):
+        self.assertContains(self.client.get(reverse('home')), '>1,200+</div>')
 
 
 class CategoryImageTests(TestCase):
