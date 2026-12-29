@@ -4,7 +4,7 @@
 <div class="flex flex-wrap items-end justify-between gap-4">
   <div>
     <h1 class="font-display text-3xl">Quote inbox</h1>
-    <p class="mt-1 text-sm text-white/45">Review, price and approve. Submitted quotes move to In review as soon as you save an edit; a manager's approval moves a quote to Accepted. Editing an accepted or declined quote reopens it as a new revision.</p>
+    <p class="mt-1 text-sm text-white/45">Review, price and approve. Submitted quotes move to In review as soon as you save an edit; a manager's approval emails it to the customer, and it moves to Accepted when they agree. Editing an accepted or declined quote reopens it as a new revision.</p>
   </div>
   <div class="flex flex-wrap items-center gap-3">
   <a href="{% url 'staff_quote_new' %}" class="ink-btn">+ New quote</a>
@@ -27,7 +27,7 @@
 </form>
 
 {% if view_mode == 'board' %}
-<div class="mt-8 grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
+<div class="mt-8 grid gap-5 sm:grid-cols-2 xl:grid-cols-5">
   {% for column in board %}{% with column_status=column.key %}
   <div id="column-{{ column_status|lower }}" class="rounded-xl border p-4 {% if column_status == 'ACCEPTED' %}border-green-400/25 bg-green-500/5{% elif column_status == 'DECLINED' %}border-red-400/25 bg-red-500/5{% else %}border-white/10 bg-white/5{% endif %}">
     <div class="mb-4 flex items-center justify-between">
@@ -42,7 +42,7 @@
           {% if quote.is_urgent %}<span class="rounded bg-ink-magenta/25 px-1.5 py-0.5 text-[10px] font-bold uppercase text-ink-magenta">Rush</span>{% endif %}
         </div>
         <div class="mt-1 truncate text-sm text-white/65">{{ quote.contact_name|default:"Guest" }}</div>
-        {% if quote.approved_by and quote.status != 'SUBMITTED' and quote.status != 'IN_REVIEW' and quote.status != 'REVISED' %}
+        {% if quote.approved_by and quote.status != 'SUBMITTED' and quote.status != 'IN_REVIEW' and quote.status != 'REVISED' and quote.status != 'RETURNED' %}
         <div class="mt-2 truncate text-[11px] text-green-300/80" title="Approved {{ quote.approved_at|date:'j M Y, g:ia' }}">
           ✓ Approved by {{ quote.approved_by.get_full_name|default:quote.approved_by.username }}
         </div>
@@ -51,6 +51,8 @@
         <div class="mt-0.5 text-[11px] font-semibold text-amber-300" data-unsent>Unsent · no email went out</div>
         {% elif quote.status == 'SENT' %}
         <div class="mt-0.5 text-[11px] text-white/40">✉ Sent {{ quote.sent_at|date:"j M" }} · awaiting customer</div>
+        {% elif quote.status == 'RETURNED' %}
+        <div class="mt-0.5 text-[11px] font-semibold text-red-300">Declined by manager · awaiting customer</div>
         {% elif quote.status == 'APPROVED' %}
         <div class="mt-0.5 text-[11px] font-semibold text-ink-yellow/80">Not sent yet</div>
         {% endif %}

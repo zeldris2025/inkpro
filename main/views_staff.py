@@ -30,11 +30,17 @@ from .models import Invoice, InvalidTransition, Payment, Quote, QuoteItem, Servi
 from .pdf import attach_pdf_to_quote
 from .permissions import is_manager, staff_required
 from .signals import new_request_alert_suppressed
-from .tasks import notify_staff_quote_approved_task, run_task, send_quote_to_customer_task
+from .tasks import (
+    notify_staff_quote_approved_task,
+    notify_staff_quote_returned_task,
+    run_task,
+    send_quote_returned_task,
+    send_quote_to_customer_task,
+)
 from .views import create_invoice_for_quote
 
-#: Moves only a manager may make: approving a quote, and sending one out.
-MANAGER_ONLY = {Quote.APPROVED, Quote.SENT, 'APPROVE_AND_SEND', 'EMAIL_QUOTE'}
+#: Moves only a manager may make: approving or declining a quote, and sending one out.
+MANAGER_ONLY = {Quote.APPROVED, Quote.SENT, Quote.RETURNED, 'APPROVE_AND_SEND', 'EMAIL_QUOTE'}
 
 #: Columns of the register, in the spreadsheet's own order.
 REGISTER_COLUMNS = [
@@ -86,19 +92,19 @@ def dashboard(request):
 
 #: Kanban columns, left to right. Accepted and declined sit at the end so the
 #: team can see answers come in and reopen a quote for a revised send.
-#: A manager's approval accepts the quote, so there is no separate Approved
-#: column. Quotes left Approved or Sent from before that (still waiting on a
-#: customer's answer) sit in Accepted, each card saying where it stands.
+#: "With customer" holds everything waiting on them: quotes sent for their
+#: answer and ones a manager declined, each card saying which.
 BOARD_COLUMNS = [
     (Quote.SUBMITTED, 'Submitted', [Quote.SUBMITTED]),
     (Quote.IN_REVIEW, 'In review', [Quote.IN_REVIEW, Quote.REVISED]),
-    (Quote.ACCEPTED, 'Accepted', [Quote.ACCEPTED, Quote.APPROVED, Quote.SENT]),
+    (Quote.SENT, 'With customer', [Quote.SENT, Quote.APPROVED, Quote.RETURNED]),
+    (Quote.ACCEPTED, 'Accepted', [Quote.ACCEPTED]),
     (Quote.DECLINED, 'Declined', [Quote.DECLINED]),
 ]
 
 #: Board columns that page through their quotes, this many at a time. The
 #: rest show their latest quotes, capped at BOARD_COLUMN_CAP.
-PAGED_COLUMNS = {Quote.IN_REVIEW, Quote.ACCEPTED}
+PAGED_COLUMNS = {Quote.IN_REVIEW, Quote.SENT, Quote.ACCEPTED}
 BOARD_PAGE_SIZE = 5
 BOARD_COLUMN_CAP = 25
 
@@ -189,10 +195,12 @@ def quote_detail(request, pk):
         if form.is_valid() and formset.is_valid():
             # Fixing the client's contact details is not a new version of the
             # quote, so it does not reopen one the customer already has.
-            reopening = reopening and (
-                formset.has_changed()
-                or any(name not in StaffQuoteForm.CLIENT_FIELDS for name in form.changed_data)
+            changed = formset.has_changed() or any(
+                name not in StaffQuoteForm.CLIENT_FIELDS for name in form.changed_data
             )
+            reopening = reopening and changed
+            # Nor does it put one a manager declined up for approval again.
+            retrying = quote.status == Quote.RETURNED and changed
             form.save()
             for item in formset.save(commit=False):
                 item.quote = quote
@@ -202,9 +210,9 @@ def quote_detail(request, pk):
             quote.refresh_from_db()
             quote.recalculate()
             voids_approval = _voids_approval(request, quote)
-            if quote.status == Quote.SUBMITTED or reopening or voids_approval:
+            if quote.status == Quote.SUBMITTED or reopening or retrying or voids_approval:
                 quote.transition_to(Quote.IN_REVIEW, user=request.user)
-            if voids_approval:
+            if voids_approval or retrying:
                 messages.success(request, 'Quote updated and sent back to a manager for approval.')
             elif reopening:
                 messages.success(
@@ -234,7 +242,7 @@ def quote_detail(request, pk):
                 (value, label)
                 for value, label in Quote.STATUS_CHOICES
                 if value in Quote.ALLOWED_TRANSITIONS.get(quote.status, set())
-                # Approving (which accepts) is the Approve & send button's job.
+                # Approving and declining have buttons of their own.
                 and value not in MANAGER_ONLY
             ],
         },
@@ -331,7 +339,7 @@ def quote_add_item(request, pk):
         item.display_order = quote.items.count()
         item.save()
         quote.recalculate()
-        if _voids_approval(request, quote):
+        if _voids_approval(request, quote) or quote.status == Quote.RETURNED:
             quote.transition_to(Quote.IN_REVIEW, user=request.user)
             messages.success(request, 'Line added and the quote sent back to a manager for approval.')
         elif quote.edit_reopens:
@@ -354,11 +362,13 @@ def quote_transition(request, pk):
     target = request.POST.get('status')
 
     if target in MANAGER_ONLY and not is_manager(request.user):
-        messages.error(request, 'Only a manager can approve or send a quote. It’s waiting for their approval.')
+        messages.error(request, 'Only a manager can approve, decline or send a quote.')
         return redirect('staff_quote_detail', pk=pk)
 
     if target == 'APPROVE_AND_SEND':
         return _approve_and_send(request, quote)
+    if target == Quote.RETURNED:
+        return _return_to_customer(request, quote)
     if target == 'EMAIL_QUOTE':
         return _email_quote(request, quote)
 
@@ -387,52 +397,88 @@ def _alert_preparer(quote, preparer, *, sent_to_customer):
 
 
 def _approve_and_send(request, quote):
-    """Approve the quote, which accepts it: a manager's approval is the sign-off.
+    """Approve the quote and send it to the customer, who then accepts or declines.
 
-    The quote passes through Approved and Sent (stamping who approved it, when
-    it went out and how long it is valid) and lands on Accepted, which opens
-    its register entry. The client is emailed the final quote PDF, with no
-    accept/decline buttons since there is nothing left for them to decide.
+    The quote passes through Approved (stamping who approved it) and lands on
+    Sent. The customer is emailed the PDF with accept and decline buttons;
+    their accepting it is what opens the register entry.
 
-    With no client email the quote is still approved and accepted, so its PDF
-    and customer link can be shared by hand; it shows as Unsent until emailed.
+    With no client email the quote is still approved, so its PDF and customer
+    link can be shared by hand; it shows as Unsent until emailed.
     """
     # Approving stamps reviewed_by with the manager, so note who prepared it first.
     preparer = quote.reviewed_by
     was_approved = quote.status == Quote.APPROVED
+    if quote.status == Quote.SENT:  # a double click must not email them twice
+        messages.info(request, f'Quote {quote.quote_number} is already with the customer.')
+        return redirect('staff_quote_detail', pk=quote.pk)
     quote.recalculate()
     try:
         if not was_approved:
             quote.transition_to(Quote.APPROVED, user=request.user)
         quote.transition_to(Quote.SENT, user=request.user)
-        quote.transition_to(Quote.ACCEPTED, user=request.user)
     except InvalidTransition as exc:
         messages.error(request, str(exc))
         return redirect('staff_quote_detail', pk=quote.pk)
 
-    create_invoice_for_quote(quote)
     try:
         attach_pdf_to_quote(quote, request=request)
     except Exception:
-        messages.warning(request, 'Quote accepted, but the PDF could not be stored on the record.')
+        messages.warning(request, 'Quote approved, but the PDF could not be stored on the record.')
 
-    emailing = bool(quote.contact_email)
-    if emailing:
-        run_task(send_quote_to_customer_task, quote.pk)
+    emailed = bool(quote.contact_email) and bool(run_task(send_quote_to_customer_task, quote.pk))
     if not was_approved:
-        _alert_preparer(quote, preparer, sent_to_customer=emailing)
+        _alert_preparer(quote, preparer, sent_to_customer=emailed)
     label = f'Quote {quote.quote_number}'
     if quote.revision:
         label = f'Revision {quote.revision} of {quote.quote_number}'
-    if emailing:
+    if emailed:
         messages.success(
-            request, f'{label} approved and accepted. The final quote was emailed to {quote.contact_email}.'
+            request, f'{label} approved and emailed to {quote.contact_email} to accept or decline.'
+        )
+    elif quote.contact_email:
+        messages.error(
+            request,
+            f'{label} approved, but the email to {quote.contact_email} failed. Use “Email quote” to try again.',
         )
     else:
         messages.warning(
             request,
-            f'{label} approved and accepted, but not emailed: there is no client email, so it shows '
-            'as Unsent. Share the PDF yourself, or add an email and use “Email quote”.',
+            f'{label} approved, but not emailed: there is no client email, so it shows '
+            'as Unsent. Share the customer link yourself, or add an email and use “Email quote”.',
+        )
+    return redirect('staff_quote_detail', pk=quote.pk)
+
+
+def _return_to_customer(request, quote):
+    """A manager declines the quote: it goes back to the customer with the reason."""
+    reason = request.POST.get('reason', '').strip()
+    if quote.status == Quote.RETURNED:  # a double click must not email them twice
+        messages.info(request, f'Quote {quote.quote_number} is already back with the customer.')
+        return redirect('staff_quote_detail', pk=quote.pk)
+    if not reason:
+        messages.error(request, 'Say why you’re declining it. The customer is sent your reason.')
+        return redirect('staff_quote_detail', pk=quote.pk)
+    try:
+        with transaction.atomic():
+            quote.transition_to(Quote.RETURNED, user=request.user)
+            quote.return_reason = reason
+            quote.save(update_fields=['return_reason', 'updated_at'])
+    except InvalidTransition as exc:
+        messages.error(request, str(exc))
+        return redirect('staff_quote_detail', pk=quote.pk)
+
+    emailed = bool(quote.contact_email) and bool(run_task(send_quote_returned_task, quote.pk))
+    run_task(notify_staff_quote_returned_task, quote.pk, request.user.pk, emailed)
+    if emailed:
+        messages.success(
+            request, f'Quote {quote.quote_number} declined and sent back to {quote.contact_email} with your reason.'
+        )
+    else:
+        problem = 'the email to them failed' if quote.contact_email else 'there is no client email'
+        messages.warning(
+            request,
+            f'Quote {quote.quote_number} declined, but {problem}. Share the customer link with them yourself.',
         )
     return redirect('staff_quote_detail', pk=quote.pk)
 

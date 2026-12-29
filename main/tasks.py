@@ -105,6 +105,25 @@ def notify_staff_quote_approved_task(quote_id, preparer_id, sent_to_customer=Fal
 
 
 @_task
+def send_quote_returned_task(quote_id):
+    from .emails import send_quote_returned
+    from .models import Quote
+
+    return send_quote_returned(Quote.objects.get(pk=quote_id))
+
+
+@_task
+def notify_staff_quote_returned_task(quote_id, manager_id, sent_to_customer=False):
+    from django.contrib.auth import get_user_model
+
+    from .emails import notify_staff_quote_returned
+    from .models import Quote
+
+    manager = get_user_model().objects.filter(pk=manager_id).first()
+    return notify_staff_quote_returned(Quote.objects.get(pk=quote_id), manager, sent_to_customer)
+
+
+@_task
 def build_quote_pdf_task(quote_id):
     from .models import Quote
     from .pdf import attach_pdf_to_quote

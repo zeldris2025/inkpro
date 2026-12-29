@@ -343,6 +343,8 @@ class Quote(models.Model):
     ACCEPTED = 'ACCEPTED'
     DECLINED = 'DECLINED'
     EXPIRED = 'EXPIRED'
+    #: A manager declined it: back with the customer, who can reply and resubmit.
+    RETURNED = 'RETURNED'
     STATUS_CHOICES = [
         (DRAFT, 'Draft'),
         (SUBMITTED, 'Submitted'),
@@ -353,6 +355,7 @@ class Quote(models.Model):
         (ACCEPTED, 'Accepted'),
         (DECLINED, 'Declined'),
         (EXPIRED, 'Expired'),
+        (RETURNED, 'Returned'),
     ]
 
     #: Which statuses a quote may legally move to. Enforced by
@@ -360,17 +363,19 @@ class Quote(models.Model):
     #: has answered can only go back to review, which starts a new revision.
     ALLOWED_TRANSITIONS = {
         DRAFT: {SUBMITTED, EXPIRED},
-        SUBMITTED: {IN_REVIEW, APPROVED, DECLINED, EXPIRED},
-        IN_REVIEW: {REVISED, APPROVED, DECLINED, EXPIRED},
-        REVISED: {IN_REVIEW, APPROVED, DECLINED, EXPIRED},
-        APPROVED: {SENT, IN_REVIEW, EXPIRED},
+        SUBMITTED: {IN_REVIEW, APPROVED, RETURNED, EXPIRED},
+        IN_REVIEW: {REVISED, APPROVED, RETURNED, EXPIRED},
+        REVISED: {IN_REVIEW, APPROVED, RETURNED, EXPIRED},
+        RETURNED: {SUBMITTED, IN_REVIEW, EXPIRED},
+        APPROVED: {SENT, IN_REVIEW, RETURNED, EXPIRED},
         SENT: {ACCEPTED, DECLINED, IN_REVIEW, EXPIRED},
         ACCEPTED: {IN_REVIEW},
         DECLINED: {IN_REVIEW},
         EXPIRED: {IN_REVIEW},
     }
 
-    #: Statuses the customer sees on the public token link.
+    #: Statuses in which the customer sees the priced quote on the public token
+    #: link. Not RETURNED: they see why it came back, never unapproved prices.
     CUSTOMER_VISIBLE = {SENT, ACCEPTED, DECLINED, EXPIRED}
     #: Statuses a customer has already seen. Reopening one of these for review
     #: starts a new revision, so the next send is labelled as a revised quote.
@@ -447,6 +452,9 @@ class Quote(models.Model):
     customer_notes = models.TextField(blank=True)
     staff_notes = models.TextField(blank=True, help_text='Internal only — never shown to customers.')
     decline_reason = models.TextField(blank=True)
+    return_reason = models.TextField(
+        blank=True, help_text='Why a manager declined it. The customer sees this.'
+    )
     revision = models.PositiveIntegerField(
         default=0, help_text='Bumped each time an issued quote is reopened for changes.'
     )
@@ -664,6 +672,9 @@ class Quote(models.Model):
                 self.responded_at = None
                 self.decline_reason = ''
                 fields += ['responded_at', 'decline_reason']
+            if self.return_reason:
+                self.return_reason = ''
+                fields.append('return_reason')
         if new_status in (self.ACCEPTED, self.DECLINED):
             self.responded_at = now
             fields.append('responded_at')
@@ -1020,6 +1031,8 @@ class EmailTemplate(models.Model):
     STAFF_QUOTE_RESPONSE = 'STAFF_QUOTE_RESPONSE'
     MANAGER_APPROVAL_REQUEST = 'MANAGER_APPROVAL_REQUEST'
     STAFF_QUOTE_APPROVED = 'STAFF_QUOTE_APPROVED'
+    QUOTE_RETURNED = 'QUOTE_RETURNED'
+    STAFF_QUOTE_RETURNED = 'STAFF_QUOTE_RETURNED'
     PAYMENT_REMINDER = 'PAYMENT_REMINDER'
     STAFF_OVERDUE_DIGEST = 'STAFF_OVERDUE_DIGEST'
     WEEKLY_REPORT = 'WEEKLY_REPORT'
@@ -1032,6 +1045,8 @@ class EmailTemplate(models.Model):
         (STAFF_QUOTE_RESPONSE, 'Staff — customer accepted or declined'),
         (MANAGER_APPROVAL_REQUEST, 'Manager — quote waiting for approval'),
         (STAFF_QUOTE_APPROVED, 'Staff — your quote was approved'),
+        (QUOTE_RETURNED, 'Customer — quote declined by a manager'),
+        (STAFF_QUOTE_RETURNED, 'Staff — your quote was declined by a manager'),
         (PAYMENT_REMINDER, 'Customer — payment reminder'),
         (STAFF_OVERDUE_DIGEST, 'Staff — daily overdue invoices summary'),
         (WEEKLY_REPORT, 'Managers — scheduled report'),
@@ -1071,6 +1086,7 @@ class NotificationRecipient(models.Model):
         EmailTemplate.STAFF_NEW_QUOTE: 'new_quotes',
         EmailTemplate.MANAGER_APPROVAL_REQUEST: 'approval_requests',
         EmailTemplate.STAFF_QUOTE_APPROVED: 'approvals',
+        EmailTemplate.STAFF_QUOTE_RETURNED: 'approvals',
         EmailTemplate.STAFF_QUOTE_RESPONSE: 'customer_responses',
         EmailTemplate.STAFF_OVERDUE_DIGEST: 'overdue_invoices',
     }
@@ -1088,10 +1104,10 @@ class NotificationRecipient(models.Model):
     approval_requests = models.BooleanField(
         'quotes waiting for approval',
         default=True,
-        help_text='A quote goes into review, including every quote written by staff.',
+        help_text='A customer submits a quote, or staff write or change one.',
     )
     approvals = models.BooleanField(
-        'quotes approved', default=True, help_text='A manager approves a quote.'
+        'manager decisions', default=True, help_text='A manager approves or declines a quote.'
     )
     customer_responses = models.BooleanField(
         'customer answers', default=True, help_text='A customer accepts or declines a quote.'

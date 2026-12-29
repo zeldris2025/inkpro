@@ -49,6 +49,7 @@ env = environ.Env(
     MS_GRAPH_TIMEOUT=(int, 20),
     DEFAULT_FROM_EMAIL=(str, 'InkPro <inkpro@ahliki.com>'),
     STAFF_NOTIFY_EMAILS=(list, ['inkpro@ahliki.com']),
+    QUOTE_MANAGER_EMAILS=(list, ['ivana@ahliki.com']),
     SLACK_WEBHOOK_URL=(str, ''),
     WEEKLY_REPORT_FROM_EMAIL=(str, 'InkPro Agent <agent@ahliki.com>'),
     WEEKLY_REPORT_SCHEDULER=(str, ''),
@@ -241,6 +242,9 @@ EMAIL_HOST_PASSWORD = env('EMAIL_HOST_PASSWORD')
 EMAIL_USE_TLS = env('EMAIL_USE_TLS')
 DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL')
 STAFF_NOTIFY_EMAILS = env('STAFF_NOTIFY_EMAILS')
+#: The manager(s) every quote goes to for approval, whether or not their
+#: account carries this address. Approving still needs a Manager login.
+QUOTE_MANAGER_EMAILS = env('QUOTE_MANAGER_EMAILS')
 SLACK_WEBHOOK_URL = env('SLACK_WEBHOOK_URL')
 
 # Microsoft 365 sending via Graph (see main/graph_mail.py). Used only when

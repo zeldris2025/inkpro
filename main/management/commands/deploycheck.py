@@ -49,6 +49,7 @@ class Command(BaseCommand):
         self.check_site_url()
         self.check_pdf()
         self.check_catalogue()
+        self.check_quote_managers()
 
         for line in self.passes:
             self.stdout.write(self.style.SUCCESS(f'  PASS  {line}'))
@@ -248,6 +249,24 @@ class Command(BaseCommand):
                 'WeasyPrint cannot load its native libraries. Quotes will still send, '
                 'but as HTML attachments rather than PDFs.'
             )
+
+    def check_quote_managers(self):
+        """Approval alerts are no use to someone who cannot sign in and approve."""
+        from main.permissions import manager_emails
+
+        try:
+            able = {address.lower() for address in manager_emails()}
+        except Exception as exc:
+            self.failures.append(f'Cannot read the manager accounts: {exc}')
+            return
+        for address in settings.QUOTE_MANAGER_EMAILS:
+            if address.lower() in able:
+                self.passes.append(f'Quotes go to {address} for approval, who has a manager account.')
+            else:
+                self.warnings.append(
+                    f'{address} is emailed every quote to approve, but no active Manager account '
+                    'has that email, so they cannot approve or decline. Set one up in the admin.'
+                )
 
     def check_catalogue(self):
         from main.models import CategoryImage, PricingRule, ServiceCategory

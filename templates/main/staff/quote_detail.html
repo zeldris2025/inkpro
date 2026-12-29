@@ -35,11 +35,16 @@
   {% if can_approve %}
   <strong class="text-ink-magenta">Waiting for your approval.</strong>
   {% if quote.reviewed_by and quote.reviewed_by != request.user %}{{ quote.reviewed_by.get_full_name|default:quote.reviewed_by.username }} put this quote up for review.{% endif %}
-  Check the PDF preview, then approve &amp; send it from the Workflow panel.
+  Check the PDF preview, then approve or decline it from the Workflow panel.
   {% else %}
   <strong class="text-ink-magenta">Waiting for manager approval.</strong>
-  A manager has been alerted. You can keep editing it; you'll get an email once it's approved and sent.
+  A manager has been alerted. You can keep editing it; you'll get an email once they approve or decline it.
   {% endif %}
+</div>
+{% elif quote.status == 'RETURNED' %}
+<div class="mt-6 rounded-xl border border-red-400/30 bg-red-500/10 p-4 text-sm text-red-100">
+  <strong>Declined by a manager and back with the customer.</strong> Reason: {{ quote.return_reason }}<br>
+  It returns for approval when they reply, or when you change it below and save.
 </div>
 {% elif quote.status == 'APPROVED' and not can_approve %}
 <div class="mt-6 rounded-xl border border-green-400/30 bg-green-500/10 p-4 text-sm text-green-100">
@@ -182,7 +187,7 @@
       {% if quote.status in 'SUBMITTED IN_REVIEW REVISED APPROVED' and not can_approve %}
       <div class="mt-4 rounded-lg border border-white/10 bg-black/30 p-4 text-sm text-white/60">
         <p class="font-bold text-white/80">🔒 Manager approval required</p>
-        <p class="mt-1 text-xs leading-relaxed">Only a manager can approve and send this quote, or download its PDF. Use Preview PDF to check it.</p>
+        <p class="mt-1 text-xs leading-relaxed">Only a manager can approve or decline this quote, or download its PDF. Use Preview PDF to check it.</p>
       </div>
       {% elif quote.status in 'SUBMITTED IN_REVIEW REVISED APPROVED' %}
       <form method="post" action="{% url 'staff_quote_transition' quote.pk %}" class="mt-4">
@@ -194,21 +199,28 @@
       </form>
       {% if not quote.contact_email %}
       <p class="mt-3 rounded-lg bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-200">
-        <strong>No client email.</strong> It will be approved and accepted, but not emailed, so it shows as <strong>Unsent</strong>. Share the PDF yourself, or add an email in the Client section first.
+        <strong>No client email.</strong> It will be approved, but not emailed, so it shows as <strong>Unsent</strong>. Share the customer link yourself, or add an email in the Client section first.
       </p>
       {% endif %}
       <p class="mt-3 text-xs leading-relaxed text-white/50">
-        Approves the quote and moves it to Accepted, opens its register entry, and emails the final quote PDF
-        to {{ quote.contact_email|default:"the customer" }}.{% if quote.revision %} The email tells them this revision replaces the earlier one.{% endif %}
+        Emails the quote to {{ quote.contact_email|default:"the customer" }} to accept or decline. The register entry opens when they accept.{% if quote.revision %} The email tells them this revision replaces the earlier one.{% endif %}
         {% if quote.reviewed_by and quote.reviewed_by != request.user %}{{ quote.reviewed_by.get_full_name|default:quote.reviewed_by.username }} is emailed that it was approved.{% endif %}
       </p>
+      <form method="post" action="{% url 'staff_quote_transition' quote.pk %}" class="mt-5 border-t border-white/10 pt-5">
+        {% csrf_token %}
+        <input type="hidden" name="status" value="RETURNED">
+        <label for="return-reason" class="text-xs font-bold uppercase tracking-widest text-white/40">Or decline it</label>
+        <textarea id="return-reason" name="reason" rows="3" required placeholder="Why? The customer is sent this."
+                  class="mt-2 w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-sm text-white placeholder-white/35 focus:border-ink-yellow focus:outline-none"></textarea>
+        <button type="submit" class="mt-2 w-full rounded-full border border-red-400/40 px-5 py-2.5 text-sm font-bold text-red-300 transition hover:bg-red-500/10">✕ Decline &amp; return to customer</button>
+      </form>
       {% endif %}
 
       {% if quote.is_unsent %}
       <div class="mt-4 rounded-lg border border-amber-400/30 bg-amber-500/10 p-4 text-sm text-amber-100">
         <p class="font-bold">Unsent</p>
         <p class="mt-1 text-xs leading-relaxed text-amber-100/80">
-          Approved, but the final quote was never emailed to the client.
+          Approved, but never emailed to the client.
           {% if not quote.contact_email %}Add their email in the <a href="#client" class="font-bold underline">Client</a> section and save to email it, or share the PDF or customer link yourself.{% endif %}
         </p>
         {% if quote.contact_email and can_approve %}

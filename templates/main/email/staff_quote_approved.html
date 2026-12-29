@@ -12,8 +12,7 @@
 </table>
 
 <p style="margin:0;font-size:14px;color:#52525b;">
-  {% if quote.status == 'ACCEPTED' %}It is now accepted and a register entry has been opened.{% endif %}
-  {% if sent_to_customer %}The final quote has been emailed to {{ quote.contact_email }}.
+  {% if sent_to_customer %}The quote has been emailed to {{ quote.contact_email }} to accept or decline. You'll hear when they answer.
   {% else %}It hasn't been sent to the customer yet.{% endif %}
 </p>
 

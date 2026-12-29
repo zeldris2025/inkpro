@@ -5,7 +5,7 @@
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
       <tr><td style="padding:4px 0;">Reference</td><td align="right" style="font-weight:700;color:#18181b;">{{ quote.quote_number }}{% if quote.revision %} (rev {{ quote.revision }}){% endif %}</td></tr>
       <tr><td style="padding:4px 0;">Status</td><td align="right" style="font-weight:800;color:#b45309;">AWAITING APPROVAL</td></tr>
-      <tr><td style="padding:4px 0;">Prepared by</td><td align="right" style="font-weight:700;color:#18181b;">{% if preparer %}{{ preparer.get_full_name|default:preparer.username }}{% else %}—{% endif %}</td></tr>
+      <tr><td style="padding:4px 0;">From</td><td align="right" style="font-weight:700;color:#18181b;">{% if preparer %}{{ preparer.get_full_name|default:preparer.username }}{% else %}The customer{% endif %}</td></tr>
       <tr><td style="padding:4px 0;">Client</td><td align="right" style="font-weight:700;color:#18181b;">{{ quote.contact_name|default:"Guest" }}</td></tr>
       <tr><td style="padding:4px 0;">Email</td><td align="right" style="color:#18181b;">{{ quote.contact_email|default:"—" }}</td></tr>
       {% if quote.project_title %}<tr><td style="padding:4px 0;">Project</td><td align="right" style="color:#18181b;">{{ quote.project_title }}</td></tr>{% endif %}
@@ -16,12 +16,16 @@
   </td></tr>
 </table>
 
+{% if quote.customer_notes %}
+<p style="margin:0 0 6px;font-size:11px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;color:#a1a1aa;">Customer notes</p>
+<p style="margin:0 0 20px;padding:12px 14px;background:#fafafa;border-left:3px solid #00AEEF;font-size:14px;color:#3f3f46;">{{ quote.customer_notes|linebreaksbr }}</p>
+{% endif %}
 {% if quote.staff_notes %}
 <p style="margin:0 0 6px;font-size:11px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;color:#a1a1aa;">Staff notes</p>
 <p style="margin:0 0 20px;padding:12px 14px;background:#fafafa;border-left:3px solid #FFD200;font-size:14px;color:#3f3f46;">{{ quote.staff_notes|linebreaksbr }}</p>
 {% endif %}
 
 <p style="text-align:center;margin:24px 0 0;">
-  <a href="{{ staff_url }}" style="display:inline-block;background:#0A0A0A;color:#FFD200;font-weight:800;font-size:15px;text-decoration:none;padding:14px 32px;border-radius:999px;">Review &amp; approve →</a>
+  <a href="{{ staff_url }}" style="display:inline-block;background:#0A0A0A;color:#FFD200;font-weight:800;font-size:15px;text-decoration:none;padding:14px 32px;border-radius:999px;">Approve or decline →</a>
 </p>
 {% endblock %}

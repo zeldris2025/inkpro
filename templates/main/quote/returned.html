@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Quote {{ quote.quote_number }} — InkPro{% endblock %}
+{% comment %}A manager declined it. No prices here: they were not approved.{% endcomment %}
+{% block content %}
+<section class="relative min-h-screen overflow-hidden ink-grid pb-24 pt-32">
+  <div class="absolute inset-0 halftone opacity-20"></div>
+  <div class="relative mx-auto max-w-2xl px-4 sm:px-6">
+    <span class="text-xs font-bold uppercase tracking-[0.3em] text-ink-yellow">Quote {{ quote.quote_number }}</span>
+    <h1 class="mt-3 font-display text-3xl leading-tight sm:text-4xl">We can’t go ahead with this one as it stands.</h1>
+
+    <div class="mt-8 rounded-xl border border-ink-yellow/30 bg-ink-yellow/5 p-5">
+      <h2 class="text-xs font-bold uppercase tracking-widest text-white/40">Why</h2>
+      <p class="mt-2 text-white/80">{{ quote.return_reason|linebreaksbr }}</p>
+    </div>
+
+    <div class="ink-card mt-6 p-5">
+      <h2 class="text-xs font-bold uppercase tracking-widest text-white/40">You asked for</h2>
+      <ul class="mt-3 space-y-2 text-sm">
+        {% for item in items %}<li><strong class="tabular">{{ item.quantity }} ×</strong> {{ item.description }}{% if item.size %} <span class="text-white/40">{{ item.size }}</span>{% endif %}</li>{% endfor %}
+      </ul>
+    </div>
+
+    <form method="post" action="{% url 'public_quote_resubmit' quote.access_token %}" class="mt-8">
+      {% csrf_token %}
+      <label for="reply" class="font-display text-lg">What would you like to change?</label>
+      <textarea id="reply" name="reply" rows="4" maxlength="2000" required placeholder="A different size, quantity or material, for example"
+                class="mt-3 w-full rounded-lg border border-white/15 bg-black/40 px-4 py-3 text-sm text-white placeholder-white/35 focus:border-ink-yellow focus:outline-none"></textarea>
+      <button type="submit" class="ink-btn mt-3 w-full justify-center py-4 text-base">Resubmit for approval</button>
+    </form>
+    <p class="mt-5 text-center text-sm text-white/40">Prefer to start again? <a href="{% url 'quote_builder' %}" class="font-bold underline underline-offset-4 hover:text-ink-yellow">Build a new quote</a></p>
+  </div>
+</section>
+{% endblock %}

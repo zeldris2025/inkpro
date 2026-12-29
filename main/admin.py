@@ -205,7 +205,8 @@ class EmailTemplateAdmin(admin.ModelAdmin):
 class NotificationRecipientAdmin(admin.ModelAdmin):
     """Who else gets the staff alerts about quotes and overdue invoices."""
 
-    ALERT_FIELDS = tuple(NotificationRecipient.FIELD_FOR_ALERT.values())
+    # Two alerts can share a tick box, so each field is listed once.
+    ALERT_FIELDS = tuple(dict.fromkeys(NotificationRecipient.FIELD_FOR_ALERT.values()))
 
     list_display = ('email', 'name', 'is_active', *ALERT_FIELDS)
     list_editable = ('is_active', *ALERT_FIELDS)

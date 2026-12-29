@@ -39,8 +39,8 @@
     </div>
 
     <div class="mt-8 flex flex-wrap gap-3">
-      {% if quote.status in 'SENT ACCEPTED DECLINED' %}
-      <a href="{% url 'public_quote' quote.access_token %}" class="ink-btn">View full quote</a>
+      {% if quote.status in 'SENT ACCEPTED DECLINED RETURNED' %}
+      <a href="{% url 'public_quote' quote.access_token %}" class="ink-btn">{% if quote.status == 'RETURNED' %}See why and reply{% else %}View full quote{% endif %}</a>
       {% endif %}
       <form method="post" action="{% url 'reorder_quote' quote.pk %}">{% csrf_token %}
         <button type="submit" class="ink-btn-ghost">Re-order this job</button>

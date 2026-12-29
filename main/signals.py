@@ -19,8 +19,8 @@ from .models import Quote
 #: filled in, or an abandoned one being tidied away.
 NOT_A_REQUEST = {Quote.DRAFT, Quote.EXPIRED}
 
-#: Statuses in which a quote is waiting for a manager to approve it.
-AWAITING_APPROVAL = {Quote.IN_REVIEW, Quote.REVISED}
+#: Statuses in which staff have a quote up for a manager's approval.
+IN_REVIEW = {Quote.IN_REVIEW, Quote.REVISED}
 
 _state = threading.local()
 
@@ -55,19 +55,24 @@ def quote_alerts(sender, instance, created, raw=False, **kwargs):
 
     if raw or getattr(_state, 'suppressed', False):
         return
-    alert_managers_to_review(instance, previous)
-    if not getattr(_state, 'skip_new_request', False):
+    from_outside = not getattr(_state, 'skip_new_request', False)
+    alert_managers_to_review(instance, previous, from_outside)
+    if from_outside:
         alert_staff_to_new_quote(instance, created, previous)
 
 
-def alert_managers_to_review(instance, previous):
-    """A quote has just gone into review: it now needs a manager to approve it.
+def alert_managers_to_review(instance, previous, from_outside=True):
+    """A quote now needs a manager to approve it.
 
-    Fires once per trip into review, whether a staff member wrote the quote,
-    picked up a customer's request or reopened a sent one; edits made while it
-    sits in review do not fire again.
+    Fires when a customer submits (or resubmits) a request, and once per trip
+    into review, whether a staff member wrote the quote, changed a customer's
+    request or reopened a sent one; edits made while it sits in review do not
+    fire again. A quote staff are writing passes through SUBMITTED on its way
+    into review, so only the second step counts for it.
     """
-    if instance.status not in AWAITING_APPROVAL or previous in AWAITING_APPROVAL:
+    submitted = instance.status == Quote.SUBMITTED and previous != Quote.SUBMITTED and from_outside
+    into_review = instance.status in IN_REVIEW and previous not in IN_REVIEW
+    if not (submitted or into_review):
         return
 
     from .tasks import notify_managers_approval_request_task, run_task

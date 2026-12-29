@@ -392,8 +392,8 @@ class QuoteWizardFlowTests(TestCase):
         self.assertEqual(quote.urgent_fee_inc_gst, Decimal('50.00'))
         self.assertEqual(quote.total, Decimal('610.00'))
         self.assertRedirects(submit, reverse('quote_submitted', args=[quote.access_token]))
-        # Customer acknowledgement and the staff alert both go out.
-        self.assertEqual(len(mail.outbox), 2)
+        # Customer acknowledgement, the manager's approval request and the staff alert.
+        self.assertEqual(len(mail.outbox), 3)
 
     @override_settings(
         SITE_URL='https://inkprosamoa.com', STAFF_NOTIFY_EMAILS=['inkpro@ahliki.com']
@@ -461,13 +461,14 @@ class QuoteWizardFlowTests(TestCase):
             reverse('staff_quote_transition', args=[quote.pk]), {'status': 'APPROVE_AND_SEND'}
         )
         quote.refresh_from_db()
-        self.assertEqual(quote.status, Quote.ACCEPTED)
+        self.assertEqual(quote.status, Quote.SENT)  # the customer still has to accept
+        self.assertFalse(Invoice.objects.exists())
         self.assertTrue(quote.pdf_file)
         self.assertEqual(len(mail.outbox), 1)
         html = mail.outbox[0].alternatives[0][0]
         self.assertIn(quote.access_token, html)
-        self.assertIn('This is your final quote', html)
-        self.assertNotIn('?action=accept', html)  # nothing left for the client to decide
+        self.assertIn('?action=accept', html)
+        self.assertIn('?action=decline', html)
         self.assertTrue(mail.outbox[0].attachments)
 
         # The customer's token link now works without logging in.
@@ -605,29 +606,35 @@ class StaffQuoteBoardTests(TestCase):
         response = self.client.get(reverse('staff_quote_inbox'))
         return {column['key']: column['quotes'] for column in response.context['board']}, response
 
-    def test_approving_lands_in_accepted_with_the_approver_named(self):
+    def test_approving_lands_with_the_customer_with_the_approver_named(self):
         self.client.post(
             reverse('staff_quote_transition', args=[self.quote.pk]), {'status': 'APPROVE_AND_SEND'}
         )
         self.quote.refresh_from_db()
-        self.assertEqual(self.quote.status, Quote.ACCEPTED)  # a manager's approval is the sign-off
+        self.assertEqual(self.quote.status, Quote.SENT)
         self.assertEqual(self.quote.approved_by, self.staff)
         self.assertIsNotNone(self.quote.approved_at)
 
         columns, response = self.board()
-        self.assertIn(self.quote, columns[Quote.ACCEPTED])
+        self.assertIn(self.quote, columns[Quote.SENT])
+        self.assertNotIn(self.quote, columns[Quote.ACCEPTED])
         self.assertNotIn(Quote.APPROVED, columns)  # no separate Approved column
-        self.assertNotIn(Quote.SENT, columns)
         self.assertContains(response, 'Approved by Charlie N')
 
-    def test_approving_opens_an_unpaid_register_entry_counted_as_invoiced(self):
+    def approve_and_accept(self):
         self.client.post(
             reverse('staff_quote_transition', args=[self.quote.pk]), {'status': 'APPROVE_AND_SEND'}
         )
+        self.client.post(
+            reverse('public_quote_respond', args=[self.quote.access_token]), {'decision': 'accept'}
+        )
+
+    def test_accepting_opens_an_unpaid_register_entry_counted_as_invoiced(self):
+        self.approve_and_accept()
         self.quote.refresh_from_db()
         invoice = Invoice.objects.get(quote=self.quote)
         self.assertEqual(invoice.invoice_amount, self.quote.total)
-        self.assertEqual(invoice.amount_received, 0)  # approved is not paid
+        self.assertEqual(invoice.amount_received, 0)  # accepted is not paid
         self.assertEqual(invoice.payment_status, Invoice.NOT_PAID)
         self.assertEqual(invoice.date, timezone.localdate())
 
@@ -637,11 +644,9 @@ class StaffQuoteBoardTests(TestCase):
         self.assertEqual(kpi['outstanding'], self.quote.total)
         self.assertContains(self.client.get(reverse('staff_register')), self.quote.contact_name)
 
-        # Approving again (e.g. after a re-review) does not open a second entry.
+        # Going round again (e.g. after a re-review) does not open a second entry.
         self.quote.transition_to(Quote.IN_REVIEW, user=self.staff)
-        self.client.post(
-            reverse('staff_quote_transition', args=[self.quote.pk]), {'status': 'APPROVE_AND_SEND'}
-        )
+        self.approve_and_accept()
         self.assertEqual(Invoice.objects.filter(quote=self.quote).count(), 1)
 
     def test_a_later_edit_does_not_change_who_approved_it(self):
@@ -770,7 +775,7 @@ class QuoteResponseAndRevisionTests(TestCase):
         by_recipient = {tuple(m.to): m for m in mail.outbox}
         self.assertEqual(len(mail.outbox), 2)
 
-        staff = by_recipient[('inkpro@ahliki.com',)]
+        staff = by_recipient[('inkpro@ahliki.com', 'ivana@ahliki.com')]
         self.assertIn('accepted', staff.subject)
         self.assertIn(self.quote.quote_number, staff.subject)
 
@@ -792,7 +797,7 @@ class QuoteResponseAndRevisionTests(TestCase):
         self.respond('decline', reason='Too pricey for us right now')
         self.assertEqual(len(mail.outbox), 1)
         staff = mail.outbox[0]
-        self.assertEqual(staff.to, ['inkpro@ahliki.com'])
+        self.assertEqual(staff.to, ['inkpro@ahliki.com', 'ivana@ahliki.com'])
         self.assertIn('declined', staff.subject)
         self.assertIn('Too pricey', staff.alternatives[0][0])
 
@@ -837,10 +842,11 @@ class QuoteResponseAndRevisionTests(TestCase):
             reverse('staff_quote_transition', args=[self.quote.pk]), {'status': 'APPROVE_AND_SEND'}
         )
         self.quote.refresh_from_db()
-        self.assertEqual(self.quote.status, Quote.ACCEPTED)  # approval accepts the revision
+        self.assertEqual(self.quote.status, Quote.SENT)
         self.assertIn('revised quote', mail.outbox[0].alternatives[0][0])
 
-        # Approving the revision updates the unpaid register entry in place.
+        # Accepting the revision updates the unpaid register entry in place.
+        self.respond('accept')
         invoice = Invoice.objects.get(quote=self.quote)
         self.assertEqual(invoice.invoice_amount, self.quote.total)
         self.assertEqual(self.quote.total, Decimal('345.00'))
@@ -856,6 +862,7 @@ class QuoteResponseAndRevisionTests(TestCase):
         self.client.post(
             reverse('staff_quote_transition', args=[self.quote.pk]), {'status': 'APPROVE_AND_SEND'}
         )
+        self.respond('accept')
         invoice.refresh_from_db()
         self.assertEqual(invoice.invoice_amount, original)
         self.assertIn('check this entry', invoice.notes)
@@ -867,7 +874,7 @@ class QuoteResponseAndRevisionTests(TestCase):
             reverse('staff_quote_transition', args=[self.quote.pk]), {'status': 'APPROVE_AND_SEND'}
         )
         self.quote.refresh_from_db()
-        self.assertEqual(self.quote.status, Quote.ACCEPTED)
+        self.assertEqual(self.quote.status, Quote.SENT)
         self.assertEqual(self.quote.revision, 1)
         self.assertEqual(self.quote.decline_reason, '')
 
@@ -3214,7 +3221,7 @@ class MediaRootResolutionTests(TestCase):
             '/home/site/wwwroot', '', environ={'WEBSITE_SITE_NAME': 'inkpro'}
         )
         self.assertEqual(resolved, AZURE_MEDIA_ROOT)
-        self.assertEqual(str(resolved), '/home/site/media')
+        self.assertEqual(resolved.as_posix(), '/home/site/media')
 
     def test_azure_container_path_is_not_treated_as_persistent(self):
         """A container image serves from /app, which the next restart discards."""
@@ -3521,12 +3528,12 @@ class ManualQuoteTests(TestCase):
         response = self.client.get(reverse('staff_quote_new'))
         self.assertNotEqual(response.status_code, 200)
 
-    @override_settings(STAFF_NOTIFY_EMAILS=['inkpro@ahliki.com'])
-    def test_a_manual_quote_alerts_staff_once_with_its_total(self):
+    @override_settings(QUOTE_MANAGER_EMAILS=['ivana@ahliki.com'])
+    def test_a_manual_quote_alerts_the_manager_once_with_its_total(self):
         with self.captureOnCommitCallbacks(execute=True):
             self.post_vodafone()
         quote = Quote.objects.get()
-        alerts = [m for m in mail.outbox if m.to == ['inkpro@ahliki.com']]
+        alerts = [m for m in mail.outbox if m.to == ['ivana@ahliki.com']]
         self.assertEqual(len(alerts), 1)
         self.assertIn(quote.quote_number, alerts[0].subject)
         self.assertIn('12,553.40', alerts[0].alternatives[0][0])
@@ -3750,7 +3757,7 @@ class QuickQuoteTests(TestCase):
         self.assertContains(page, 'Total incl. GST')
 
 
-@override_settings(STAFF_NOTIFY_EMAILS=['office@example.com'])
+@override_settings(STAFF_NOTIFY_EMAILS=['office@example.com'], QUOTE_MANAGER_EMAILS=[])
 class ApprovalWorkflowTests(TestCase):
     """Staff write quotes; only a manager approves, sends or downloads them."""
 
@@ -3807,7 +3814,7 @@ class ApprovalWorkflowTests(TestCase):
     def test_staff_cannot_approve_or_send(self):
         quote, _ = self.create_quote(self.staff)
         mail.outbox.clear()
-        for target in ('APPROVE_AND_SEND', Quote.APPROVED, Quote.SENT):
+        for target in ('APPROVE_AND_SEND', Quote.APPROVED, Quote.SENT, Quote.RETURNED):
             with self.subTest(target=target):
                 response = self.client.post(
                     reverse('staff_quote_transition', args=[quote.pk]), {'status': target}, follow=True
@@ -3849,7 +3856,7 @@ class ApprovalWorkflowTests(TestCase):
         mail.outbox.clear()
         response = self.approve_and_send(quote, self.manager)
         quote.refresh_from_db()
-        self.assertEqual(quote.status, Quote.ACCEPTED)
+        self.assertEqual(quote.status, Quote.SENT)
         self.assertEqual(quote.approved_by, self.manager)
         self.assertContains(response, 'emailed to client@example.com')
 
@@ -3905,14 +3912,14 @@ class ApprovalWorkflowTests(TestCase):
         [alert] = self.mail_to('office@example.com')
         self.assertIn('Approval needed', alert.subject)
 
-    def test_a_customer_request_alerts_managers_when_staff_pick_it_up(self):
+    def test_a_customer_request_goes_to_managers_at_once_and_again_when_staff_change_it(self):
         with self.captureOnCommitCallbacks(execute=True):
             quote = Quote.objects.create(guest_name='Ada', status=Quote.SUBMITTED)
-        self.assertEqual(self.mail_to('meg@example.com'), [])  # office hears first
+        self.assertEqual(len(self.mail_to('meg@example.com')), 1)
         with self.captureOnCommitCallbacks(execute=True):
             quote.transition_to(Quote.IN_REVIEW, user=self.staff)
             quote.save()  # further edits in review do not alert again
-        self.assertEqual(len(self.mail_to('meg@example.com')), 1)
+        self.assertEqual(len(self.mail_to('meg@example.com')), 2)
 
     def test_managers_see_how_many_quotes_await_approval(self):
         self.create_quote(self.staff)
@@ -3935,12 +3942,11 @@ class ApprovalWorkflowTests(TestCase):
 
         response = self.approve_and_send(quote, self.manager)
         quote.refresh_from_db()
-        self.assertEqual(quote.status, Quote.ACCEPTED)
+        self.assertEqual(quote.status, Quote.SENT)
         self.assertEqual(quote.approved_by, self.manager)
         self.assertTrue(quote.is_unsent)
-        self.assertContains(response, 'approved and accepted, but not emailed')
-        # No email, but the job still lands in the register.
-        self.assertTrue(Invoice.objects.filter(quote=quote).exists())
+        self.assertContains(response, 'approved, but not emailed')
+        self.assertFalse(Invoice.objects.filter(quote=quote).exists())
         self.assertContains(response, 'data-unsent')
         # Only the preparer hears about it, and is told it was not sent.
         [notice] = mail.outbox
@@ -3969,7 +3975,7 @@ class ApprovalWorkflowTests(TestCase):
             'staff_notes': '', 'project_title': '', 'normal_rate': '',
         })
         quote.refresh_from_db()
-        self.assertEqual(quote.status, Quote.ACCEPTED)  # contact fix, not a revision
+        self.assertEqual(quote.status, Quote.SENT)  # contact fix, not a revision
         self.assertEqual(quote.revision, 0)
         self.assertEqual(quote.guest_email, 'late@example.com')
         page = self.client.get(reverse('staff_quote_detail', args=[quote.pk]))
@@ -3998,7 +4004,174 @@ class ApprovalWorkflowTests(TestCase):
         self.assertFalse(is_manager(self.staff))
 
 
-@override_settings(STAFF_NOTIFY_EMAILS=['office@example.com'])
+@override_settings(STAFF_NOTIFY_EMAILS=['office@example.com'], QUOTE_MANAGER_EMAILS=['ivana@ahliki.com'])
+class ManagerFirstFlowTests(TestCase):
+    """Customer, then manager, then customer: the register only hears of a yes from both."""
+
+    def setUp(self):
+        category = ServiceCategory.objects.create(name='Banners', slug='banners')
+        self.ivan = make_manager(User.objects.create_user('ivan', 'ivana@ahliki.com', 'pw', is_staff=True))
+        self.sam = User.objects.create_user('sam', 'sam@example.com', 'pw', is_staff=True)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.quote = Quote.objects.create(
+                guest_name='Ada', guest_email='ada@example.com', status=Quote.SUBMITTED
+            )
+            QuoteItem.objects.create(
+                quote=self.quote, category=category, description='Shop banner',
+                quantity=1, unit_price=Decimal('280'),
+            )
+            self.quote.recalculate()
+
+    def mail_to(self, address):
+        return [m for m in mail.outbox if address in m.to]
+
+    def decide(self, status, user=None, **extra):
+        self.client.force_login(user or self.ivan)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                reverse('staff_quote_transition', args=[self.quote.pk]), {'status': status, **extra}, follow=True
+            )
+        self.client.logout()
+        self.quote.refresh_from_db()
+        return response
+
+    def customer(self, name, **data):
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(reverse(name, args=[self.quote.access_token]), data, follow=True)
+        self.quote.refresh_from_db()
+        return response
+
+    def test_ivan_is_the_default_manager_address(self):
+        import environ
+        from inkpro import settings as project_settings
+
+        default = project_settings.env.scheme['QUOTE_MANAGER_EMAILS'][1]
+        self.assertEqual(default, ['ivana@ahliki.com'])
+        self.assertIsInstance(project_settings.env, environ.Env)
+
+    def test_a_customers_quote_goes_to_ivan_once_and_not_to_the_customer(self):
+        [alert] = self.mail_to('ivana@ahliki.com')  # one, though he also has an account
+        self.assertIn('Approval needed', alert.subject)
+        self.assertIn('Approve or decline', alert.alternatives[0][0])
+        self.assertEqual(self.mail_to('ada@example.com'), [])
+        page = self.client.get(reverse('public_quote', args=[self.quote.access_token]))
+        self.assertEqual(page.status_code, 403)
+
+    def test_ivan_hears_even_without_an_account(self):
+        self.ivan.delete()
+        mail.outbox.clear()
+        with self.captureOnCommitCallbacks(execute=True):
+            Quote.objects.create(guest_name='Bea', status=Quote.SUBMITTED)
+        self.assertEqual(len(self.mail_to('ivana@ahliki.com')), 1)
+
+    def test_both_saying_yes_adds_it_to_the_register(self):
+        self.decide('APPROVE_AND_SEND')
+        self.assertEqual(self.quote.status, Quote.SENT)
+        self.assertFalse(Invoice.objects.exists())  # not until the customer agrees
+        [offer] = self.mail_to('ada@example.com')
+        self.assertIn('?action=accept', offer.alternatives[0][0])
+
+        mail.outbox.clear()
+        self.customer('public_quote_respond', decision='accept')
+        self.assertEqual(self.quote.status, Quote.ACCEPTED)
+        self.assertEqual(Invoice.objects.get().quote, self.quote)
+        self.assertEqual(len(self.mail_to('ivana@ahliki.com')), 1)
+        self.assertEqual(len(self.mail_to('office@example.com')), 1)
+        self.assertEqual(len(self.mail_to('ada@example.com')), 1)
+
+    def test_the_customer_declining_adds_nothing_and_tells_ivan(self):
+        self.decide('APPROVE_AND_SEND')
+        mail.outbox.clear()
+        self.customer('public_quote_respond', decision='decline', reason='Too dear')
+        self.assertEqual(self.quote.status, Quote.DECLINED)
+        self.assertFalse(Invoice.objects.exists())
+        [notice] = self.mail_to('ivana@ahliki.com')
+        self.assertIn('Too dear', notice.alternatives[0][0])
+
+    def test_ivan_declining_returns_it_to_the_customer_and_adds_nothing(self):
+        mail.outbox.clear()
+        self.decide(Quote.RETURNED, reason='We cannot print that size')
+        self.assertEqual(self.quote.status, Quote.RETURNED)
+        self.assertFalse(Invoice.objects.exists())
+
+        [letter] = self.mail_to('ada@example.com')
+        html = letter.alternatives[0][0]
+        self.assertIn('We cannot print that size', html)
+        self.assertIn(self.quote.access_token, html)
+        self.assertNotIn('322', html)  # the price was never approved
+        [notice] = self.mail_to('office@example.com')
+        self.assertIn('Declined by manager', notice.subject)
+        self.assertEqual(self.mail_to('ivana@ahliki.com'), [])
+
+        page = self.client.get(reverse('public_quote', args=[self.quote.access_token]))
+        self.assertContains(page, 'We cannot print that size')
+        self.assertNotContains(page, '322')
+        self.customer('public_quote_respond', decision='accept')
+        self.assertEqual(self.quote.status, Quote.RETURNED)  # cannot be accepted
+        self.assertFalse(Invoice.objects.exists())
+
+    def test_declining_needs_a_reason_and_a_double_click_sends_once(self):
+        mail.outbox.clear()
+        self.assertContains(self.decide(Quote.RETURNED, reason='  '), 'Say why')
+        self.assertEqual(self.quote.status, Quote.SUBMITTED)
+        self.assertEqual(mail.outbox, [])
+        self.decide(Quote.RETURNED, reason='No')
+        self.decide(Quote.RETURNED, reason='No')
+        self.assertEqual(len(self.mail_to('ada@example.com')), 1)
+
+    def test_approving_twice_emails_the_customer_once(self):
+        self.decide('APPROVE_AND_SEND')
+        self.decide('APPROVE_AND_SEND')
+        self.assertEqual(len(self.mail_to('ada@example.com')), 1)
+
+    def test_the_customer_can_reply_and_it_goes_back_to_ivan(self):
+        self.quote.reviewed_by = self.ivan  # he worked on it himself: still told
+        self.quote.save()
+        self.decide(Quote.RETURNED, reason='Too big')
+        mail.outbox.clear()
+        self.customer('public_quote_resubmit', reply='')
+        self.assertEqual(self.quote.status, Quote.RETURNED)
+
+        self.customer('public_quote_resubmit', reply='Make it 2 metres')
+        self.assertEqual(self.quote.status, Quote.SUBMITTED)
+        [alert] = self.mail_to('ivana@ahliki.com')
+        self.assertIn('Make it 2 metres', alert.alternatives[0][0])
+
+        self.customer('public_quote_resubmit', reply='Again')  # already back with Ivan
+        self.assertEqual(len(self.mail_to('ivana@ahliki.com')), 1)
+
+        self.decide('APPROVE_AND_SEND')
+        self.assertEqual(self.quote.return_reason, '')
+
+    def test_a_staff_member_hears_that_their_quote_was_declined(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            self.quote.transition_to(Quote.IN_REVIEW, user=self.sam)
+        self.decide(Quote.RETURNED, reason='Check the rate')
+        self.assertEqual(len(self.mail_to('sam@example.com')), 1)
+
+    def test_a_failed_email_is_reported_not_claimed_as_sent(self):
+        from unittest import mock
+
+        with mock.patch('main.emails.EmailMultiAlternatives.send', side_effect=OSError('down')):
+            response = self.decide('APPROVE_AND_SEND')
+        self.assertContains(response, 'failed')
+        self.assertTrue(self.quote.is_unsent)
+
+    def test_the_staff_pages_show_both_decisions(self):
+        self.client.force_login(self.ivan)
+        url = reverse('staff_quote_detail', args=[self.quote.pk])
+        page = self.client.get(url)
+        self.assertContains(page, 'Approve &amp; send')
+        self.assertContains(page, 'Decline &amp; return to customer')
+        self.client.force_login(self.sam)
+        self.assertNotContains(self.client.get(url), 'return to customer')
+
+        self.decide(Quote.RETURNED, reason='Too big')
+        self.client.force_login(self.ivan)
+        self.assertContains(self.client.get(reverse('staff_quote_inbox')), 'Declined by manager')
+
+
+@override_settings(STAFF_NOTIFY_EMAILS=['office@example.com'], QUOTE_MANAGER_EMAILS=[])
 class NotificationRecipientTests(TestCase):
     """Addresses added in the admin get the staff alerts they are ticked for."""
 
@@ -4018,7 +4191,10 @@ class NotificationRecipientTests(TestCase):
         from main import emails
 
         quote = self.new_quote()
-        self.assertEqual(mail.outbox[-1].to, ['office@example.com', 'extra@example.com'])
+        self.assertEqual(
+            [m.to for m in mail.outbox],
+            [['boss@example.com', 'extra@example.com'], ['office@example.com', 'extra@example.com']],
+        )
 
         with self.captureOnCommitCallbacks(execute=True):
             quote.transition_to(Quote.IN_REVIEW, user=self.sam)
@@ -4055,7 +4231,8 @@ class NotificationRecipientTests(TestCase):
         NotificationRecipient.objects.create(email='off@example.com', is_active=False)
         NotificationRecipient.objects.create(email='Office@example.com')
         self.new_quote()
-        self.assertEqual([m.to for m in mail.outbox], [['office@example.com']])
+        [alert] = [m for m in mail.outbox if m.subject.startswith('New quote')]
+        self.assertEqual(alert.to, ['office@example.com'])
 
     def test_recipients_are_managed_in_the_admin(self):
         self.client.force_login(self.boss)

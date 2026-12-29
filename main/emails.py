@@ -58,6 +58,17 @@ DEFAULT_COPY = {
         'intro': '{approver} approved quote {quote_number} for {name}.',
         'outro': '',
     },
+    EmailTemplate.QUOTE_RETURNED: {
+        'subject': 'We can’t go ahead with quote {quote_number} as it stands',
+        'intro': 'Hi {name}, our manager has reviewed quote {quote_number} and can’t approve it '
+                 'as it stands. You can reply and send it back to us online.',
+        'outro': 'Questions? Just reply to this email.',
+    },
+    EmailTemplate.STAFF_QUOTE_RETURNED: {
+        'subject': 'Declined by manager: quote {quote_number}',
+        'intro': '{manager} declined quote {quote_number} for {name}.',
+        'outro': '',
+    },
     EmailTemplate.STAFF_OVERDUE_DIGEST: {
         'subject': '{count} overdue invoice(s) — ${total} outstanding',
         'intro': 'Here’s today’s summary of unpaid invoices more than 30 days old.',
@@ -147,8 +158,13 @@ def send_branded_email(*, to, key, template, context, attachments=None, from_ema
 
 def with_extra_recipients(alert, usual):
     """*usual* plus everyone the admin lists for *alert*, each address once."""
+    return _unique([*usual, *NotificationRecipient.emails_for(alert)])
+
+
+def _unique(addresses):
+    """Each address once, whatever its capitals, in the order given."""
     unique = {}
-    for address in [*usual, *NotificationRecipient.emails_for(alert)]:
+    for address in addresses:
         unique.setdefault(address.lower(), address)
     return list(unique.values())
 
@@ -234,12 +250,15 @@ def send_quote_accepted(quote):
 
 
 def notify_staff_quote_response(quote):
-    """Tell the team the customer accepted or declined, by email and Slack."""
+    """Tell the office and the manager the customer's answer, by email and Slack."""
     accepted = quote.status == quote.ACCEPTED
     decision = 'accepted' if accepted else 'declined'
     staff_url = f"{settings.SITE_URL}{reverse('staff_quote_detail', args=[quote.pk])}"
     sent = send_branded_email(
-        to=with_extra_recipients(EmailTemplate.STAFF_QUOTE_RESPONSE, settings.STAFF_NOTIFY_EMAILS),
+        to=with_extra_recipients(
+            EmailTemplate.STAFF_QUOTE_RESPONSE,
+            [*settings.STAFF_NOTIFY_EMAILS, *settings.QUOTE_MANAGER_EMAILS],
+        ),
         key=EmailTemplate.STAFF_QUOTE_RESPONSE,
         template='main/email/staff_quote_response.html',
         context={'quote': quote, 'accepted': accepted, 'staff_url': staff_url},
@@ -264,6 +283,7 @@ def _person(user, fallback):
 def notify_managers_approval_request(quote):
     """Tell every manager a quote is waiting for their approval, by email and Slack.
 
+    Goes to QUOTE_MANAGER_EMAILS first, then everyone else who can approve.
     Whoever put the quote into review is left off, so a manager writing their
     own quote is not alerted about it. With no manager email on file the alert
     falls back to the office inbox rather than going nowhere. Notification
@@ -271,10 +291,14 @@ def notify_managers_approval_request(quote):
     """
     from .permissions import manager_emails
 
-    preparer = quote.reviewed_by
+    # A submitted quote comes from the customer, even if staff worked on it
+    # before it was returned to them.
+    preparer = None if quote.status == quote.SUBMITTED else quote.reviewed_by
     staff_url = f"{settings.SITE_URL}{reverse('staff_quote_detail', args=[quote.pk])}"
-    recipients = manager_emails(exclude=preparer)
-    if not recipients and not manager_emails():
+    everyone = _unique([*settings.QUOTE_MANAGER_EMAILS, *manager_emails()])
+    own = preparer.email.lower() if preparer else None
+    recipients = [address for address in everyone if address.lower() != own]
+    if not everyone:
         recipients = list(settings.STAFF_NOTIFY_EMAILS)
     sent = send_branded_email(
         to=with_extra_recipients(EmailTemplate.MANAGER_APPROVAL_REQUEST, recipients),
@@ -283,11 +307,11 @@ def notify_managers_approval_request(quote):
         context={'quote': quote, 'staff_url': staff_url, 'preparer': preparer},
         name=quote.contact_name or 'a guest',
         quote_number=quote.quote_number,
-        preparer=_person(preparer, 'A staff member'),
+        preparer=_person(preparer, 'A customer'),
     )
     post_to_slack(
         f'*Approval needed* {quote.quote_number} for {quote.contact_name or "a guest"} — '
-        f'${quote.total:,.2f}, prepared by {_person(preparer, "staff")}\n{staff_url}'
+        f'${quote.total:,.2f}, from {_person(preparer, "the customer")}\n{staff_url}'
     )
     return sent
 
@@ -312,6 +336,40 @@ def notify_staff_quote_approved(quote, preparer, sent_to_customer):
         quote_number=quote.quote_number,
         approver=_person(approver, 'A manager'),
     )
+
+
+def send_quote_returned(quote):
+    """Tell the customer a manager declined their quote, why, and how to reply."""
+    return send_branded_email(
+        to=quote.contact_email,
+        key=EmailTemplate.QUOTE_RETURNED,
+        template='main/email/quote_returned.html',
+        context={'quote': quote, 'items': quote.items.all(), 'public_url': quote.public_url()},
+        name=quote.contact_name or 'there',
+        quote_number=quote.quote_number,
+    )
+
+
+def notify_staff_quote_returned(quote, manager, sent_to_customer):
+    """Tell the office, whoever prepared the quote and the notification
+    recipients that a manager declined it. The manager is not told of their
+    own decision."""
+    preparer = quote.reviewed_by
+    usual = list(settings.STAFF_NOTIFY_EMAILS)
+    if preparer and preparer.email and preparer != manager:
+        usual.append(preparer.email)
+    staff_url = f"{settings.SITE_URL}{reverse('staff_quote_detail', args=[quote.pk])}"
+    sent = send_branded_email(
+        to=with_extra_recipients(EmailTemplate.STAFF_QUOTE_RETURNED, usual),
+        key=EmailTemplate.STAFF_QUOTE_RETURNED,
+        template='main/email/staff_quote_returned.html',
+        context={'quote': quote, 'staff_url': staff_url, 'sent_to_customer': sent_to_customer},
+        name=quote.contact_name or 'a guest',
+        quote_number=quote.quote_number,
+        manager=_person(manager, 'A manager'),
+    )
+    post_to_slack(f'Quote {quote.quote_number} was declined by a manager.\n{staff_url}')
+    return sent
 
 
 def send_payment_reminder(invoice):

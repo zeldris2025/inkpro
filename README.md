@@ -232,7 +232,8 @@ exactly — a 2m × 1m banner is $280, or $322 including GST.
 
 ```
 DRAFT → SUBMITTED → IN_REVIEW ⇄ REVISED → APPROVED → SENT → ACCEPTED
-                                                          ↘ DECLINED
+            ↑            ↓ manager declines             ↘ DECLINED
+            └──────── RETURNED (back with the customer)
 ```
 
 Transitions are enforced by `Quote.transition_to()`, which raises
@@ -243,11 +244,20 @@ The wizard writes straight to a `DRAFT` quote rather than a session cart, so
 artwork uploads land in real storage and the live sidebar totals come from the
 same code that prices the final quote.
 
-**Approve & send** (one button on the staff review screen) approves the quote,
-renders the branded PDF, and emails it with accept/decline links that work
-without a login — they authenticate on a per-quote random token. Acceptance
-opens a `NOT_PAID` entry in the register automatically, and does so idempotently
-so a double-click cannot create two invoices.
+Every quote goes to the manager first, whether a customer or staff wrote it.
+Then:
+
+- **The manager approves** (*Approve & send*): the customer is emailed the
+  branded PDF with accept/decline links that work without a login; they
+  authenticate on a per-quote random token.
+- **The manager declines** (a reason is required): the quote goes back to the
+  customer with the reason, without prices. Their reply resubmits it to the
+  manager.
+- **The customer accepts**: a `NOT_PAID` entry opens in the register, once, so
+  a double-click cannot create two.
+- **The customer declines**: the office and the manager are told why.
+
+Only a yes from both adds a quote to the register.
 
 ---
 
@@ -384,17 +394,18 @@ Run `manage.py bootstrap_groups` to create them. Staff views gate on
 `is_staff`, so superusers always get through; add managers and owners to their
 group **and** tick `is_staff` so they can reach the portal.
 
-**Quote approval.** Every quote staff write, pick up from a customer or
-reopen lands in review. Managers (Manager and Owner group members and
-superusers, by their account email) are emailed, and Slack is pinged if set,
-each time a quote goes into review, and the staff nav shows them a "N awaiting
-your approval" badge. When a manager approves, the staff member who put the
-quote up for review is emailed. With no manager email on file, approval alerts
-go to `STAFF_NOTIFY_EMAILS` instead.
+**Quote approval.** Every quote a customer submits, or staff write, change or
+reopen, is emailed to `QUOTE_MANAGER_EMAILS` (`ivana@ahliki.com`) and to every
+Manager, Owner and superuser account, Slack is pinged if set, and the staff
+nav shows managers a "N awaiting your approval" badge. The address alone only
+gets the emails: to approve or decline, that person needs an active account in
+the Manager group with `is_staff` ticked. `manage.py deploycheck` warns when
+one is missing. Whoever prepared the quote is emailed the decision. With no
+manager address at all, approval alerts go to `STAFF_NOTIFY_EMAILS`.
 
 **Extra recipients.** Add anyone else who should hear about quotes under
 *Admin › Notification recipients*, and tick which emails they get: new
-requests, quotes waiting for approval, approvals, customer answers and the
+requests, quotes waiting for approval, manager decisions, customer answers and the
 overdue invoice summary. They are added to the people above, not swapped for
 them. The scheduled reports have recipient lists of their own.
 
@@ -411,7 +422,13 @@ Sent on:
 
 - **Quote submitted** — acknowledgement to the customer, alert to the team
   (email, plus Slack if `SLACK_WEBHOOK_URL` is set).
-- **Approve & send** — the quote PDF with one-click accept/decline links.
+- **Quote submitted or put into review** — approval request to the manager.
+- **Manager approves** — the quote PDF to the customer with one-click
+  accept/decline links; a note to whoever prepared it.
+- **Manager declines** — the reason to the customer with a link to reply; a note
+  to the office and whoever prepared it.
+- **Customer accepts or declines** — the office and the manager; on accepting,
+  the final quote to the customer.
 - **Overdue invoices** — a weekday-morning Celery Beat reminder.
 - **Management report** — a one-page summary with charts, on the schedule set
   under *Admin › Report schedule* (first send date, time, and a daily, weekly,

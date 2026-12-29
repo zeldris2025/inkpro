@@ -33,7 +33,7 @@
         </div>
         <div class="text-right">
           <div class="font-display text-xl text-ink-yellow tabular">${{ quote.total|floatformat:2|intcomma }}</div>
-          {% if quote.status == 'SENT' %}<div class="text-xs font-bold uppercase tracking-widest text-ink-yellow">Awaiting your reply</div>{% endif %}
+          {% if quote.status in 'SENT RETURNED' %}<div class="text-xs font-bold uppercase tracking-widest text-ink-yellow">Awaiting your reply</div>{% endif %}
         </div>
       </a>
       {% endfor %}

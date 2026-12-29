@@ -23,6 +23,7 @@ urlpatterns = [
     # Public token-authenticated quote view
     path('q/<str:token>/', views.public_quote, name='public_quote'),
     path('q/<str:token>/respond/', views.public_quote_respond, name='public_quote_respond'),
+    path('q/<str:token>/resubmit/', views.public_quote_resubmit, name='public_quote_resubmit'),
     path('q/<str:token>/pdf/', views_files.public_quote_pdf, name='public_quote_pdf'),
     # Private uploads (artwork, quote documents): staff only. Public photos are
     # served before this by MediaFilesMiddleware; see main/views_files.py.

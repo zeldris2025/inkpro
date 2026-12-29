@@ -5,11 +5,13 @@ from django.conf import settings
 from django.contrib.auth import login
 from django.contrib.auth import views as auth_views
 from django.contrib.auth.decorators import login_required
+from django.db import transaction
 from django.db.models import Count, Prefetch, Q, Sum
 from django.http import HttpResponse, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.templatetags.static import static
 from django.urls import reverse_lazy
+from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from . import pricing, throttle
@@ -348,6 +350,11 @@ def public_quote(request, token):
     quote = get_object_or_404(
         Quote.objects.select_related('customer'), access_token=token
     )
+    if quote.status == Quote.RETURNED:
+        claim_guest_quote(request, quote)
+        return render(
+            request, 'main/quote/returned.html', {'quote': quote, 'items': quote.items.all()}
+        )
     if quote.status not in Quote.CUSTOMER_VISIBLE:
         return render(request, 'main/quote/not_ready.html', {'quote': quote}, status=403)
     claim_guest_quote(request, quote)
@@ -397,6 +404,30 @@ def public_quote_respond(request, token):
         if target == Quote.ACCEPTED
         else 'Thanks for letting us know.',
     )
+    return redirect('public_quote', token=token)
+
+
+@require_POST
+def public_quote_resubmit(request, token):
+    """The customer answers a quote a manager declined, sending it back to them.
+
+    The reply joins the customer's notes, which the manager sees with the
+    quote; main.signals alerts the managers as it is submitted again.
+    """
+    quote = get_object_or_404(Quote, access_token=token)
+    if quote.status != Quote.RETURNED:
+        messages.info(request, 'We already have your reply to this quote.')
+        return redirect('public_quote', token=token)
+    reply = request.POST.get('reply', '').strip()[:2000]
+    if not reply:
+        messages.error(request, 'Tell us what you’d like to change, so we can look at it again.')
+        return redirect('public_quote', token=token)
+    with transaction.atomic():
+        note = f'Reply on {timezone.localdate():%d/%m/%Y}: {reply}'
+        quote.customer_notes = f'{quote.customer_notes}\n\n{note}'.strip()
+        quote.save(update_fields=['customer_notes', 'updated_at'])
+        quote.transition_to(Quote.SUBMITTED)
+    messages.success(request, 'Thanks, your reply is with our manager. We’ll email you their answer.')
     return redirect('public_quote', token=token)
 
 
