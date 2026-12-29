@@ -662,10 +662,9 @@ class Quote(models.Model):
             self.sent_at = now
             fields.append('sent_at')
             # A resent revision gets a fresh window unless staff set a later date.
-            if not self.valid_until or self.valid_until < now.date():
-                self.valid_until = (
-                    now + timedelta(days=settings.QUOTE_VALID_DAYS)
-                ).date()
+            today = timezone.localdate(now)
+            if not self.valid_until or self.valid_until < today:
+                self.valid_until = today + timedelta(days=settings.QUOTE_VALID_DAYS)
                 fields.append('valid_until')
             # The previous answer belonged to the previous revision.
             if self.responded_at or self.decline_reason:

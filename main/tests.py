@@ -639,6 +639,28 @@ class StaffQuoteBoardTests(TestCase):
             self.approve_and_accept()
         self.assertEqual(Invoice.objects.get(quote=self.quote).date, datetime.date(2026, 7, 16))
 
+    def test_expiry_counts_from_the_day_in_samoa(self):
+        """Sent on a Samoan morning, with no expiry or one that passed yesterday."""
+        import datetime
+        from unittest import mock
+
+        from django.conf import settings
+
+        status = self.quote.status
+        morning = datetime.datetime(2026, 7, 15, 20, 0, tzinfo=datetime.timezone.utc)
+        expected = datetime.date(2026, 7, 16) + datetime.timedelta(days=settings.QUOTE_VALID_DAYS)
+        for before in (None, datetime.date(2026, 7, 15)):
+            with self.subTest(before=before):
+                Quote.objects.filter(pk=self.quote.pk).update(status=status, valid_until=before)
+                with mock.patch('django.utils.timezone.now', return_value=morning):
+                    self.client.post(
+                        reverse('staff_quote_transition', args=[self.quote.pk]),
+                        {'status': 'APPROVE_AND_SEND'},
+                    )
+                self.quote.refresh_from_db()
+                self.assertEqual(self.quote.status, Quote.SENT)
+                self.assertEqual(self.quote.valid_until, expected)
+
     def test_accepting_opens_an_unpaid_register_entry_counted_as_invoiced(self):
         self.approve_and_accept()
         self.quote.refresh_from_db()
