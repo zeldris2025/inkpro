@@ -1,0 +1,4 @@
+{% extends "admin/base_site.html" %}
+{% comment %}Django's own page, plus the automatic sign-out the rest of the site
+has. In this block because admin pages replace the more obvious ones.{% endcomment %}
+{% block blockbots %}{{ block.super }}{% include "main/partials/_session_guard.html" %}{% endblock %}

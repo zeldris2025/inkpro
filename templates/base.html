@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+{% include "main/partials/_session_guard.html" %}
 <title>{% block title %}InkPro — Think Ink, Think Pro{% endblock %}</title>
 <meta name="description" content="{% block description %}InkPro: banners, stickers, vehicle graphics, canvas prints and custom branded merch. Think Ink, Think Pro.{% endblock %}">
 {% if FAVICON_ICO_URL %}<link rel="icon" href="{{ FAVICON_ICO_URL }}" sizes="16x16 32x32 48x48">{% endif %}

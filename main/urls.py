@@ -2,6 +2,7 @@ from django.contrib.auth import views as auth_views
 from django.urls import path, reverse_lazy
 
 from . import api, forms, views, views_files, views_staff
+from .sessions import session_end, session_ping
 
 urlpatterns = [
     # Marketing
@@ -38,6 +39,9 @@ urlpatterns = [
         ),
         name='login',
     ),
+    # Automatic sign-out: the page's side of it is static/js/session.js.
+    path('session/ping/', session_ping, name='session_ping'),
+    path('session/end/', session_end, name='session_end'),
     path('accounts/logout/', auth_views.LogoutView.as_view(), name='logout'),
     path('accounts/signup/', views.signup, name='signup'),
     path('accounts/profile/', views.profile, name='profile'),

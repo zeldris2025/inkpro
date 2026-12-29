@@ -629,6 +629,16 @@ class StaffQuoteBoardTests(TestCase):
             reverse('public_quote_respond', args=[self.quote.access_token]), {'decision': 'accept'}
         )
 
+    def test_register_entry_is_dated_by_the_day_in_samoa(self):
+        """A morning in Samoa is still the day before in UTC."""
+        import datetime
+        from unittest import mock
+
+        morning = datetime.datetime(2026, 7, 15, 20, 0, tzinfo=datetime.timezone.utc)
+        with mock.patch('django.utils.timezone.now', return_value=morning):
+            self.approve_and_accept()
+        self.assertEqual(Invoice.objects.get(quote=self.quote).date, datetime.date(2026, 7, 16))
+
     def test_accepting_opens_an_unpaid_register_entry_counted_as_invoiced(self):
         self.approve_and_accept()
         self.quote.refresh_from_db()
@@ -1774,6 +1784,97 @@ class ShowroomHeroTests(TestCase):
             selectors += [s.strip() for s in prelude.split(',') if s.strip()]
         loose = [s for s in selectors if not s.startswith(('.ink3d', 'html.js .ink3d', '#gl', '@'))]
         self.assertEqual(loose, [])
+
+
+class AutomaticSignOutTests(TestCase):
+    """Three idle minutes, or closing InkPro, ends a signed-in session."""
+
+    def setUp(self):
+        self.user = User.objects.create_user('sam', 'sam@example.com', 'pw', is_staff=True)
+        self.home = reverse('staff_dashboard')
+
+    def sign_in(self):
+        self.client.post(reverse('login'), {'username': 'sam', 'password': 'pw'})
+
+    def later(self, seconds):
+        """The clock the activity cookie is read against, *seconds* from now."""
+        import time
+        from unittest import mock
+
+        return mock.patch('django.core.signing.time.time', return_value=time.time() + seconds)
+
+    def signed_in(self):
+        return self.client.get(reverse('session_ping')).json()['signed_in']
+
+    def test_the_limit_is_three_minutes(self):
+        from inkpro import settings as project_settings
+
+        self.assertEqual(project_settings.env.scheme['SESSION_IDLE_TIMEOUT'][1], 180)
+
+    def test_idle_for_longer_than_the_limit_signs_out(self):
+        self.sign_in()
+        with self.later(170):
+            self.assertEqual(self.client.get(self.home).status_code, 200)
+        with self.later(340):  # 170 seconds after that request, not after signing in
+            self.assertEqual(self.client.get(self.home).status_code, 200)
+        with self.later(340 + 185):
+            response = self.client.get(self.home, follow=True)
+        self.assertRedirects(response, f'{reverse("login")}?next={self.home}')
+        self.assertContains(response, 'no activity')
+        self.assertFalse(self.signed_in())
+
+    def test_removing_or_forging_the_activity_cookie_does_not_help(self):
+        for value in (None, 'forged:value:here'):
+            with self.subTest(value=value):
+                self.sign_in()
+                self.assertTrue(self.signed_in())
+                if value is None:
+                    del self.client.cookies['ink_active']
+                else:
+                    self.client.cookies['ink_active'] = value
+                self.assertFalse(self.signed_in())
+
+    def test_the_sign_in_cookie_goes_when_the_browser_closes(self):
+        self.sign_in()
+        for name in ('sessionid', 'ink_active'):
+            with self.subTest(cookie=name):
+                self.assertEqual(self.client.cookies[name]['max-age'], '')
+                self.assertEqual(self.client.cookies[name]['expires'], '')
+                self.assertTrue(self.client.cookies[name]['httponly'])
+
+    def test_closing_signs_out_and_returns_to_the_page(self):
+        self.sign_in()
+        response = self.client.post(
+            reverse('session_end'), {'reason': 'closed', 'next': self.home}, follow=True
+        )
+        self.assertRedirects(response, f'{reverse("login")}?next={self.home}')
+        self.assertContains(response, 'because InkPro was closed')
+        self.assertFalse(self.signed_in())
+
+    def test_sign_out_only_returns_to_this_site(self):
+        for target in ('https://evil.example/', '//evil.example', 'nowhere', ''):
+            with self.subTest(target=target):
+                response = self.client.post(reverse('session_end'), {'next': target})
+                self.assertRedirects(response, reverse('home'), fetch_redirect_response=False)
+        self.assertEqual(self.client.get(reverse('session_end')).status_code, 405)
+
+    def test_a_visitor_keeps_the_quote_they_are_building(self):
+        session = self.client.session
+        session['draft_quote_id'] = 7
+        session.save()
+        with self.later(3600):
+            self.client.get(reverse('about'))
+        self.assertEqual(self.client.session['draft_quote_id'], 7)
+        self.assertNotIn('ink_active', self.client.cookies)
+
+    def test_every_signed_in_page_carries_the_script(self):
+        self.assertNotContains(self.client.get(reverse('home')), 'data-end=')
+        self.client.force_login(User.objects.create_superuser('root', 'r@example.com', 'pw'))
+        for url in (reverse('home'), self.home, reverse('admin:index'), reverse('admin:main_quote_changelist')):
+            with self.subTest(url=url):
+                page = self.client.get(url)
+                self.assertContains(page, 'js/session.js', count=1)
+                self.assertContains(page, 'data-idle="180"')
 
 
 class NoScrollMotionTests(TestCase):

@@ -394,6 +394,15 @@ Run `manage.py bootstrap_groups` to create them. Staff views gate on
 `is_staff`, so superusers always get through; add managers and owners to their
 group **and** tick `is_staff` so they can reach the portal.
 
+**Automatic sign-out.** Anyone signed in, customers included, is signed out
+after `SESSION_IDLE_TIMEOUT` seconds (180) without activity, with a warning 30
+seconds before, and when they close their last InkPro tab or the browser.
+`main/sessions.py` enforces the time limit on the server; `static/js/session.js`
+counts typing and scrolling as activity and notices closed tabs. A browser
+does not report a closed tab, so that sign-out happens when InkPro is next
+opened, or when the time limit passes, whichever is first. Visitors who are not
+signed in keep the quote they are building.
+
 **Quote approval.** Every quote a customer submits, or staff write, change or
 reopen, is emailed to `QUOTE_MANAGER_EMAILS` (`ivana@ahliki.com`) and to every
 Manager, Owner and superuser account, Slack is pinged if set, and the staff

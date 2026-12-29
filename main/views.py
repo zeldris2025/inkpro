@@ -441,7 +441,7 @@ def create_invoice_for_quote(quote):
     """
     job = {
         'job_details': '; '.join(quote.items.values_list('description', flat=True)),
-        'date': quote.responded_at.date() if quote.responded_at else None,
+        'date': timezone.localdate(quote.responded_at) if quote.responded_at else None,
         'qty': sum(quote.items.values_list('quantity', flat=True)) or 0,
         'invoice_amount': quote.total,
     }

@@ -49,6 +49,7 @@ env = environ.Env(
     MS_GRAPH_TIMEOUT=(int, 20),
     DEFAULT_FROM_EMAIL=(str, 'InkPro <inkpro@ahliki.com>'),
     STAFF_NOTIFY_EMAILS=(list, ['inkpro@ahliki.com']),
+    SESSION_IDLE_TIMEOUT=(int, 180),
     QUOTE_MANAGER_EMAILS=(list, ['ivana@ahliki.com']),
     SLACK_WEBHOOK_URL=(str, ''),
     WEEKLY_REPORT_FROM_EMAIL=(str, 'InkPro Agent <agent@ahliki.com>'),
@@ -131,6 +132,8 @@ MIDDLEWARE = [
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
+    # Signs people out after a few minutes without activity.
+    'main.sessions.IdleSignOutMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
 
@@ -345,8 +348,12 @@ MAX_ARTWORK_UPLOAD_BYTES = 25 * 1024 * 1024
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = 'Lax'
 CSRF_COOKIE_SAMESITE = 'Lax'
-# A signed-in session lasts two weeks of inactivity at most (Django's default
-# is also two weeks, but stated here so it is a decision, not an accident).
+#: Seconds without activity before a signed-in person is signed out. Closing
+#: the last tab or the browser signs them out too: see main/sessions.py.
+SESSION_IDLE_TIMEOUT = env('SESSION_IDLE_TIMEOUT')
+# This is for visitors who are not signed in, whose session holds the quote
+# they are building (Django's default is also two weeks, but stated here so it
+# is a decision, not an accident).
 SESSION_COOKIE_AGE = 60 * 60 * 24 * 14
 
 # --- Response headers --------------------------------------------------------

@@ -145,6 +145,7 @@ def site_settings(request):
         'APPLE_TOUCH_ICON_URL': _static_if_present(APPLE_TOUCH_ICON),
         'TAGLINE': TAGLINE,
         'ENABLE_3D_HERO': settings.ENABLE_3D_HERO,
+        'SESSION_IDLE_TIMEOUT': settings.SESSION_IDLE_TIMEOUT,
         'GA_MEASUREMENT_ID': analytics_id(request),
         'LAUNCH_PROMO_ENABLED': settings.LAUNCH_PROMO_ENABLED,
         'LAUNCH_PROMO_TEXT': settings.LAUNCH_PROMO_TEXT,

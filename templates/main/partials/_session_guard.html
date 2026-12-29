@@ -1,0 +1,5 @@
+{% load static %}{% comment %}
+Signs people out after SESSION_IDLE_TIMEOUT seconds without activity, or once
+their last tab is closed: see static/js/session.js. Not deferred when signed
+in, so a page opened after that is never shown first.
+{% endcomment %}{% if user.is_authenticated %}<script src="{% static 'js/session.js' %}" data-idle="{{ SESSION_IDLE_TIMEOUT }}" data-ping="{% url 'session_ping' %}" data-end="{% url 'session_end' %}"></script>{% else %}<script src="{% static 'js/session.js' %}" defer></script>{% endif %}
